@@ -96,7 +96,15 @@ export default function Dashboard() {
           <div className="text-sm text-ink-400">{report.data ? `${report.data.length} 份教材 · ${report.data.reduce((a, m) => a + m.page_count, 0)} 頁 · ${report.data.reduce((a, m) => a + m.circuit_figures, 0)} 張電路圖` : '載入中…'}</div>
         </Link>
       </div>
-      {progress.isError && <div className="card text-sm text-rose-300">無法連線到後端（http://127.0.0.1:8000）。請用 start.bat 啟動。</div>}
+      {progress.isError && (
+        import.meta.env.VITE_USE_HASH_ROUTER === 'true' ? (
+          <div className="card border-brand-500/30 bg-brand-500/10 text-sm text-brand-200">
+            ☁️ <strong>雲端純瀏覽器互動模式</strong>：18 台 3D 電器與 3C 虛擬拆解、40 關 2D MNA 電路實驗室、虛擬三用電表／示波器、案例 A–H 故障診斷、設備運作原理皆可直接於瀏覽器端流暢操作（免伺服器運算）。如需影片轉錄與本機 SQLite 存檔，請在本機執行 <code>start.bat</code>。
+          </div>
+        ) : (
+          <div className="card text-sm text-rose-300">無法連線到後端（http://127.0.0.1:8000）。請用 start.bat 啟動。</div>
+        )
+      )}
     </div>
   )
 }

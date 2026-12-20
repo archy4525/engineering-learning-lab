@@ -36,7 +36,8 @@ def _cfg(key: str, default: str = "") -> str:
 
 
 APP_MODE = _cfg("APP_MODE", "cloud")
-FRONTEND_URL = _cfg("FRONTEND_URL", "http://localhost:5173")
+DEFAULT_FRONTEND = "http://localhost:5173" if APP_MODE == "local" else "https://archy4525.github.io/engineering-learning-lab/"
+FRONTEND_URL = _cfg("FRONTEND_URL", DEFAULT_FRONTEND)
 SUPABASE_URL = _cfg("SUPABASE_URL", "")
 SUPABASE_KEY = _cfg("SUPABASE_KEY", "")
 GDRIVE_API_KEY = _cfg("GOOGLE_DRIVE_API_KEY", "")
