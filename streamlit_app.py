@@ -74,7 +74,10 @@ with tab_app:
     with col2:
         st.link_button("🚀 新分頁全螢幕開啟完整 Engineering Learning Lab", url)
     if embed:
-        components.iframe(url, height=780, scrolling=True)
+        if hasattr(st, "iframe"):
+            st.iframe(url, height=780)
+        else:
+            components.iframe(url, height=780, scrolling=True)
 
 with tab_json:
     st.subheader("本機分析完成後匯入輕量 JSON（絕不在雲端跑 Whisper）")
