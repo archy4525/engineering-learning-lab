@@ -1,0 +1,596 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Eye, EyeOff, Flashlight, Layers, Maximize2, Minimize2,
+  Power, Redo2, RotateCcw, Save, ShieldAlert, Sparkles, Star, Undo2, Wrench,
+} from 'lucide-react'
+import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useEffect, useMemo, useState } from 'react'
+import KaTeXMath from '../../components/KaTeXMath'
+import { api } from '../../lib/api'
+import { DESKTOP_PC_DEVICE } from './devices/desktopPc'
+import { PLANNED_DEVICES } from './devices/extraDevices'
+import { ALL_BUILTIN_DEVICES, DEVICE_CATEGORY_GROUPS } from './devices'
+import {
+  createInitialState, evaluateMission, getNextTeachingStep, markInspected, performInstallOrLock, performRemoveOrUnlock,
+} from './engine'
+import { TOOLS, type AssemblyState, type DeviceDefinition, type LabMode, type MissionDefinition, type QualityPreset, type ToolId } from './types'
+
+// Strictly lazy-loaded 3D bundle: Three.js / R3F / Drei only load when entering this page!
+const Scene3D = lazy(() => import('./Scene3D'))
+
+class SceneErrorBoundary extends Component<{ children: ReactNode }, { err: string | null }> {
+  state = { err: null as string | null }
+  static getDerivedStateFromError(error: Error) { return { err: error.message } }
+  componentDidCatch(_err: Error, _info: ErrorInfo) { /* isolated to 3D viewport */ }
+  render() {
+    if (this.state.err) {
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
+          <AlertTriangle className="text-amber-400" size={28} />
+          <div className="font-semibold text-amber-300">3D 視圖初始化失敗（不影響網站其餘功能）</div>
+          <div className="text-xs text-ink-400">{this.state.err}</div>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
+interface CustomDeviceRow { device_key: string; name_zh: string; definition: DeviceDefinition }
+interface MissionsResp {
+  completed: Record<string, { completed: boolean; stars: number; best_score: number }>
+  custom_missions: { mission_code: string; device_key: string; definition: MissionDefinition }[]
+}
+
+export default function DisassemblyLabPage() {
+  const qc = useQueryClient()
+  const customDevQ = useQuery({ queryKey: ['eng-devices'], queryFn: () => api.get<{ devices: CustomDeviceRow[] }>('/engineering/devices') })
+  const missionsQ = useQuery({ queryKey: ['eng-missions'], queryFn: () => api.get<MissionsResp>('/engineering/missions') })
+
+  const allDevices: DeviceDefinition[] = useMemo(() => {
+    const customs = (customDevQ.data?.devices ?? []).map((d) => d.definition).filter((d) => d && Array.isArray(d.parts))
+    const byId = new Map<string, DeviceDefinition>()
+    for (const d of [...ALL_BUILTIN_DEVICES, ...customs]) byId.set(d.id, d)
+    return Array.from(byId.values())
+  }, [customDevQ.data])
+
+  const [deviceId, setDeviceId] = useState<string>('desktop_pc')
+  const device = allDevices.find((d) => d.id === deviceId) ?? DESKTOP_PC_DEVICE
+
+  // Merge built-in missions + AI/custom missions for current device
+  const deviceMissions: MissionDefinition[] = useMemo(() => {
+    const extra = (missionsQ.data?.custom_missions ?? [])
+      .filter((m) => m.device_key === device.id)
+      .map((m, idx) => ({ ...m.definition, number: device.missions.length + idx + 1, skill_keys: m.definition.skill_keys ?? ['disassembly'] }))
+    return [...device.missions, ...extra]
+  }, [device, missionsQ.data])
+
+  const [missionId, setMissionId] = useState<string>('PC-02')
+  const activeMission = deviceMissions.find((m) => m.mission_id === missionId) ?? null
+
+  const [mode, setMode] = useState<LabMode>('teach')
+  const [quality, setQuality] = useState<QualityPreset>('low')
+  const [activeTool, setActiveTool] = useState<ToolId>('phillips_screwdriver')
+  const [selectedId, setSelectedId] = useState<string | null>('side_panel_left')
+  const [isolatedId, setIsolatedId] = useState<string | null>(null)
+  const [shellTransparent, setShellTransparent] = useState(false)
+  const [hideShell, setHideShell] = useState(false)
+  const [powerOn, setPowerOn] = useState(false)
+  const [leftOpen, setLeftOpen] = useState(true)
+  const [rightOpen, setRightOpen] = useState(true)
+  const [fullscreen, setFullscreen] = useState(false)
+  const [deepDiveIdx, setDeepDiveIdx] = useState<number>(0)
+  const [hintsShown, setHintsShown] = useState(0)
+  const [feedback, setFeedback] = useState<{ kind: 'info' | 'ok' | 'err'; text: string } | null>(null)
+
+  // Assembly state + Undo/Redo stacks
+  const [state, setState] = useState<AssemblyState>(() => createInitialState(device, activeMission))
+  const [undoStack, setUndoStack] = useState<AssemblyState[]>([])
+  const [redoStack, setRedoStack] = useState<AssemblyState[]>([])
+
+  // Restore saved progress from SQLite when switching device/mission
+  const stateKey = activeMission ? activeMission.mission_id : 'free'
+  const savedStateQ = useQuery({
+    queryKey: ['eng-state', device.id, stateKey],
+    queryFn: () => api.get<{ found: boolean; part_states?: AssemblyState['parts']; tray_order?: string[]; exploded_ratio?: number }>(`/engineering/states/${device.id}?mission_key=${encodeURIComponent(stateKey)}`),
+  })
+
+  useEffect(() => {
+    const base = createInitialState(device, activeMission)
+    if (savedStateQ.data?.found && savedStateQ.data.part_states) {
+      setState({
+        ...base,
+        parts: { ...base.parts, ...savedStateQ.data.part_states },
+        trayOrder: savedStateQ.data.tray_order ?? base.trayOrder,
+        explodedRatio: savedStateQ.data.exploded_ratio ?? 0,
+      })
+    } else {
+      setState(base)
+    }
+    setUndoStack([])
+    setRedoStack([])
+    setIsolatedId(null)
+    setHintsShown(0)
+    setFeedback(null)
+  }, [device.id, stateKey, savedStateQ.data?.found])
+
+  const saveStateMut = useMutation({
+    mutationFn: (st: AssemblyState) => api.put(`/engineering/states/${device.id}`, {
+      mission_key: stateKey,
+      part_states: st.parts,
+      tray_order: st.trayOrder,
+      operation_history: st.history.slice(-60),
+      exploded_ratio: st.explodedRatio,
+    }),
+    onSuccess: () => setFeedback({ kind: 'ok', text: '拆解進度已儲存至本機資料庫（重新整理可自動恢復）。' }),
+  })
+
+  const completeMut = useMutation({
+    mutationFn: () => {
+      const m = activeMission!
+      const stars = state.errorsCount === 0 && hintsShown === 0 ? 3 : state.errorsCount <= 2 ? 2 : 1
+      return api.post<{ xp_earned: number; total_xp: number; level: number }>(`/engineering/missions/${m.mission_id}/complete`, {
+        device_key: device.id,
+        mode,
+        score: Math.max(60, 100 - state.errorsCount * 10 - hintsShown * 5),
+        stars,
+        xp_reward: m.xp_reward,
+        errors_count: state.errorsCount,
+        hints_used: hintsShown,
+        seconds_spent: Math.max(15, state.history.length * 4),
+        skill_keys: m.skill_keys ?? ['disassembly', 'part_id'],
+      })
+    },
+    onSuccess: (d) => {
+      qc.invalidateQueries({ queryKey: ['eng-missions'] })
+      qc.invalidateQueries({ queryKey: ['progress'] })
+      qc.invalidateQueries({ queryKey: ['eng-skills'] })
+      setFeedback({ kind: 'ok', text: d.xp_earned > 0 ? `任務通關！獲得 +${d.xp_earned} XP（累計 ${d.total_xp} XP · Lv.${d.level}）` : '任務通關！（此關卡已完成過，不重複刷分）' })
+    },
+  })
+
+  const commitState = (next: AssemblyState) => {
+    setUndoStack((s) => [...s.slice(-30), state])
+    setRedoStack([])
+    setState(next)
+  }
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return
+    const prev = undoStack[undoStack.length - 1]
+    setRedoStack((r) => [...r, state])
+    setUndoStack((s) => s.slice(0, -1))
+    setState(prev)
+  }
+  const handleRedo = () => {
+    if (redoStack.length === 0) return
+    const nxt = redoStack[redoStack.length - 1]
+    setUndoStack((s) => [...s, state])
+    setRedoStack((r) => r.slice(0, -1))
+    setState(nxt)
+  }
+
+  const handleSelectPart = (partId: string) => {
+    setSelectedId(partId)
+    setDeepDiveIdx(0)
+    const p = device.parts.find((x) => x.id === partId)
+    if (!p) return
+    const next = markInspected(state, partId, p.nameZh, activeTool)
+    if (next !== state) setState(next)
+
+    if (activeTool === 'multimeter' || activeTool === 'thermometer') {
+      const st = state.parts[partId]
+      const rd = st?.faulty ? p.meterReadingFaulty : p.meterReadingNormal
+      if (rd) {
+        setFeedback({ kind: st?.faulty ? 'err' : 'ok', text: `【儀器量測】${p.nameZh}（${rd.mode}）：${rd.value} — ${rd.note}` })
+      } else {
+        setFeedback({ kind: 'info', text: `【儀器檢測】${p.nameZh} 表面外觀與基準電氣狀態正常。` })
+      }
+    } else if (activeTool === 'magnifier') {
+      setFeedback({ kind: 'info', text: `【放大鏡細節】${p.nameZh}：${p.magnifierDetail ?? p.material}` })
+    }
+  }
+
+  const handleRemoveSelected = (partId: string) => {
+    if (powerOn) {
+      setFeedback({ kind: 'err', text: '安全警告！請先點上方「關閉電源」斷電後再進行拆卸操作！' })
+      setState((s) => ({ ...s, errorsCount: s.errorsCount + 1 }))
+      return
+    }
+    const { next, check } = performRemoveOrUnlock(device, state, partId, activeTool)
+    if (!check.ok) {
+      setState(next)
+      setFeedback({ kind: 'err', text: check.reason ?? '無法拆卸此零件' })
+      return
+    }
+    commitState(next)
+    const p = device.parts.find((x) => x.id === partId)!
+    setFeedback({ kind: 'ok', text: p.isLatch ? `已解除「${p.nameZh}」卡榫！` : `已拆卸「${p.nameZh}」並放入下方零件盤。` })
+  }
+
+  const handleInstallPart = (partId: string, asReplacement = false) => {
+    if (powerOn) {
+      setFeedback({ kind: 'err', text: '安全警告！安裝零件前請先關閉電源！' })
+      return
+    }
+    const { next, check } = performInstallOrLock(device, state, partId, activeTool, asReplacement)
+    if (!check.ok) {
+      setState(next)
+      setFeedback({ kind: 'err', text: check.reason ?? '無法安裝此零件' })
+      return
+    }
+    commitState(next)
+    const p = device.parts.find((x) => x.id === partId)!
+    setFeedback({ kind: 'ok', text: p.isLatch ? `已鎖緊「${p.nameZh}」卡榫！` : asReplacement ? `已更換全新「${p.nameZh}」並裝回原位！` : `已將「${p.nameZh}」裝回原位！` })
+  }
+
+  const selectedPart = device.parts.find((p) => p.id === selectedId) ?? null
+  const selectedSt = selectedId ? state.parts[selectedId] : null
+  const missionEval = activeMission ? evaluateMission(device, state, activeMission) : null
+  const nextStepHint = activeMission && mode === 'teach' ? getNextTeachingStep(device, state, activeMission) : null
+  const completedMap = missionsQ.data?.completed ?? {}
+
+  const switchDevice = (newId: string) => {
+    setDeviceId(newId)
+    const dev = allDevices.find((d) => d.id === newId)
+    setMissionId(dev?.missions[0]?.mission_id ?? 'free')
+    setSelectedId(dev?.parts[0]?.id ?? null)
+  }
+
+  return (
+    <div className={`flex flex-col bg-ink-950 ${fullscreen ? 'fixed inset-0 z-50' : 'h-full'}`}>
+      {/* Top Bar */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-ink-800 bg-ink-900 px-3 py-2 text-xs">
+        <select className="rounded-lg border border-ink-700 bg-ink-950 px-2 py-1 font-semibold text-brand-300" value={device.id} onChange={(e) => switchDevice(e.target.value)} aria-label="選擇3D設備">
+          {DEVICE_CATEGORY_GROUPS.map((grp) => (
+            <optgroup key={grp.key} label={grp.label}>
+              {grp.ids.map((id) => {
+                const d = allDevices.find((x) => x.id === id)
+                return d ? <option key={d.id} value={d.id}>{d.nameZh}</option> : null
+              })}
+            </optgroup>
+          ))}
+          {allDevices.some((d) => !DEVICE_CATEGORY_GROUPS.some((g) => g.ids.includes(d.id))) && (
+            <optgroup label="🛠️ 自訂設備">
+              {allDevices.filter((d) => !DEVICE_CATEGORY_GROUPS.some((g) => g.ids.includes(d.id))).map((d) => (
+                <option key={d.id} value={d.id}>{d.nameZh}</option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+        <span className="badge bg-amber-500/15 text-amber-300 text-[10px]" title="目前無真實電器拆解教材，採通用工程原理原創簡化 3D 模型；支援未來匯入真實教材與 GLB 模型">
+          {allDevices.length} 台教育示意模型（按需載入）
+        </span>
+
+        <select className="max-w-xs rounded-lg border border-ink-700 bg-ink-950 px-2 py-1" value={missionId} onChange={(e) => setMissionId(e.target.value)} aria-label="選擇關卡">
+          <option value="free">自由探索模式（無限制拆裝）</option>
+          {deviceMissions.map((m) => (
+            <option key={m.mission_id} value={m.mission_id}>
+              {completedMap[m.mission_id]?.completed ? '✓ ' : ''}{m.mission_id} · {m.title}
+            </option>
+          ))}
+        </select>
+
+        <div className="flex rounded-lg border border-ink-800 bg-ink-950 p-0.5">
+          {(['teach', 'challenge', 'exam', 'free'] as LabMode[]).map((m) => (
+            <button key={m} onClick={() => setMode(m)} className={`rounded px-2 py-0.5 ${mode === m ? 'bg-brand-500/25 text-brand-300' : 'text-ink-400 hover:text-ink-200'}`}>
+              {m === 'teach' ? '教學' : m === 'challenge' ? '挑戰' : m === 'exam' ? '考試' : '自由'}
+            </button>
+          ))}
+        </div>
+
+        <label className="flex items-center gap-1.5 text-ink-300">
+          <Layers size={13} className="text-brand-400" />爆炸圖
+          <input type="range" min={0} max={100} value={Math.round(state.explodedRatio * 100)} onChange={(e) => setState((s) => ({ ...s, explodedRatio: Number(e.target.value) / 100 }))} className="w-20 accent-brand-500" />
+        </label>
+
+        <button className={`btn-ghost px-2 py-1 ${shellTransparent ? 'text-brand-300' : ''}`} onClick={() => setShellTransparent(!shellTransparent)} title="外殼透明化">
+          {shellTransparent ? <Eye size={13} /> : <EyeOff size={13} />}透明
+        </button>
+        <button className={`btn-ghost px-2 py-1 ${hideShell ? 'text-amber-300' : ''}`} onClick={() => setHideShell(!hideShell)}>
+          {hideShell ? '顯示外殼' : '隱藏外殼'}
+        </button>
+        <button className={`btn-ghost px-2 py-1 ${powerOn ? 'bg-emerald-500/20 text-emerald-300' : ''}`} onClick={() => setPowerOn(!powerOn)}>
+          <Power size={13} />{powerOn ? '通電測試中' : '已斷電'}
+        </button>
+
+        <select className="ml-auto rounded border border-ink-800 bg-ink-950 px-1.5 py-0.5 text-[11px]" value={quality} onChange={(e) => setQuality(e.target.value as QualityPreset)} title="3D畫質（內顯推薦 Low）">
+          <option value="low">畫質 Low（內顯推薦）</option>
+          <option value="medium">畫質 Medium</option>
+          <option value="high">畫質 High</option>
+        </select>
+
+        <button className="btn-ghost px-2 py-1" onClick={() => setFullscreen(!fullscreen)} title="全螢幕">
+          {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+        </button>
+      </div>
+
+      {/* Teaching Hint / Feedback Banner */}
+      {(feedback || nextStepHint) && (
+        <div className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs ${
+          feedback?.kind === 'err' ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+            : feedback?.kind === 'ok' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+              : 'border-brand-500/30 bg-brand-500/10 text-brand-200'
+        }`}>
+          <span>{feedback ? feedback.text : `教學引導：${nextStepHint}`}</span>
+          {activeMission && (
+            <span className="font-mono text-[11px]">
+              目標 {missionEval?.completedCount}/{missionEval?.totalCount} · 錯誤 {state.errorsCount} 次 · +{activeMission.xp_reward} XP
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Main 3-Column Studio */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Collapsible: Toolbox + Structure Tree */}
+        {leftOpen ? (
+          <aside className="scroll-thin flex w-64 shrink-0 flex-col gap-3 overflow-y-auto border-r border-ink-800 bg-ink-900/95 p-2.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="label flex items-center gap-1"><Wrench size={12} />虛擬工具箱</span>
+              <button className="btn-ghost px-1 py-0.5" onClick={() => setLeftOpen(false)}><ChevronLeft size={14} /></button>
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              {TOOLS.map((t) => (
+                <button
+                  key={t.id}
+                  disabled={!t.implemented}
+                  onClick={() => setActiveTool(t.id)}
+                  title={`${t.description}（適用：${t.suitableFor}）`}
+                  className={`rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
+                    !t.implemented ? 'cursor-not-allowed border-ink-800/60 bg-ink-950/30 text-ink-600'
+                      : activeTool === t.id ? 'border-brand-500 bg-brand-500/20 text-brand-200 font-semibold'
+                        : 'border-ink-800 bg-ink-950/70 text-ink-300 hover:border-ink-600'
+                  }`}
+                >
+                  <div className="truncate">{t.nameZh}</div>
+                  {!t.implemented && <div className="text-[9px] text-ink-500">規劃中</div>}
+                </button>
+              ))}
+            </div>
+
+            <div className="border-t border-ink-800 pt-2">
+              <div className="label mb-1.5">設備結構樹（{device.parts.length} 件）</div>
+              <div className="space-y-1">
+                {device.parts.map((p) => {
+                  const st = state.parts[p.id]
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => handleSelectPart(p.id)}
+                      className={`flex w-full items-center justify-between gap-1 rounded px-2 py-1 text-left text-[11px] ${
+                        selectedId === p.id ? 'bg-brand-500/20 text-brand-200' : 'text-ink-300 hover:bg-ink-800'
+                      }`}
+                    >
+                      <span className="truncate">{p.nameZh}</span>
+                      <span className="shrink-0 font-mono text-[10px]">
+                        {st?.faulty ? <span className="text-rose-400">故障</span>
+                          : p.isLatch ? (st?.unlocked ? <span className="text-amber-300">已開</span> : <span className="text-ink-500">鎖定</span>)
+                            : st?.installed ? <span className="text-emerald-400">在位</span> : <span className="text-sky-400">零件盤</span>}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="border-t border-ink-800 pt-2 text-[10px] text-ink-500">
+              <div className="font-semibold text-ink-400">規劃擴充設備（誠實標示，尚未開放 3D）：</div>
+              <div>{PLANNED_DEVICES.slice(0, 6).map((d) => d.nameZh).join('、')}…</div>
+            </div>
+          </aside>
+        ) : (
+          <button onClick={() => setLeftOpen(true)} className="border-r border-ink-800 bg-ink-900 px-1 text-ink-400 hover:text-ink-200" title="展開工具箱"><ChevronRight size={14} /></button>
+        )}
+
+        {/* Center 3D Viewport */}
+        <div className="relative min-w-0 flex-1">
+          <SceneErrorBoundary>
+            <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-brand-300">正在按需載入 3D 工程引擎（Three.js）…</div>}>
+              <Scene3D
+                key={device.id}
+                device={device}
+                state={state}
+                selectedId={selectedId}
+                isolatedId={isolatedId}
+                shellTransparent={shellTransparent}
+                hideShell={hideShell}
+                powerOn={powerOn}
+                flashlightOn={activeTool === 'flashlight'}
+                quality={quality}
+                onSelectPart={handleSelectPart}
+                onDoubleClickPart={(pid) => {
+                  const st = state.parts[pid]
+                  const p = device.parts.find((x) => x.id === pid)
+                  if (p?.isLatch && st?.unlocked) handleInstallPart(pid)
+                  else handleRemoveSelected(pid)
+                }}
+              />
+            </Suspense>
+          </SceneErrorBoundary>
+          {activeTool === 'flashlight' && (
+            <div className="pointer-events-none absolute right-3 top-3 flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-1 text-[11px] text-amber-200 border border-amber-400/40">
+              <Flashlight size={12} />手電筒強光照明開啟
+            </div>
+          )}
+        </div>
+
+        {/* Right Collapsible: Part Inspector + Multi-Level Deep Dive + Mission Panel */}
+        {rightOpen ? (
+          <aside className="scroll-thin flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-l border-ink-800 bg-ink-900/95 p-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="label">零件詳細資料與任務</span>
+              <button className="btn-ghost px-1 py-0.5" onClick={() => setRightOpen(false)}><ChevronRight size={14} /></button>
+            </div>
+
+            {selectedPart && selectedSt ? (
+              <div className="space-y-2.5 rounded-xl border border-ink-800 bg-ink-950/70 p-2.5">
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-sm font-bold text-ink-100">{selectedPart.nameZh}</span>
+                    {selectedSt.faulty && <span className="badge bg-rose-500/20 text-rose-300">疑似故障</span>}
+                  </div>
+                  <div className="text-[11px] text-brand-400">{selectedPart.nameEn}</div>
+                </div>
+
+                {/* Action buttons for selected part */}
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedPart.isLatch ? (
+                    selectedSt.unlocked ? (
+                      <button className="btn-primary px-2.5 py-1 text-xs" onClick={() => handleInstallPart(selectedPart.id)}>扣回鎖定卡榫</button>
+                    ) : (
+                      <button className="btn-primary px-2.5 py-1 text-xs" onClick={() => handleRemoveSelected(selectedPart.id)}>撥開解除卡榫</button>
+                    )
+                  ) : selectedPart.removable ? (
+                    selectedSt.installed ? (
+                      <button className="btn-primary px-2.5 py-1 text-xs" onClick={() => handleRemoveSelected(selectedPart.id)}>拆卸此零件</button>
+                    ) : (
+                      <>
+                        <button className="btn-primary px-2.5 py-1 text-xs" onClick={() => handleInstallPart(selectedPart.id, false)}>裝回原位</button>
+                        {selectedSt.faulty && (
+                          <button className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500" onClick={() => handleInstallPart(selectedPart.id, true)}>
+                            更換新品並裝回
+                          </button>
+                        )}
+                      </>
+                    )
+                  ) : (
+                    <span className="badge bg-ink-800 text-ink-400">基準結構件</span>
+                  )}
+
+                  <button className="btn-ghost px-2 py-1 text-xs" onClick={() => setIsolatedId(isolatedId === selectedPart.id ? null : selectedPart.id)}>
+                    {isolatedId === selectedPart.id ? '顯示全機' : '單獨顯示'}
+                  </button>
+                </div>
+
+                <div className="space-y-1 text-[11px] leading-relaxed text-ink-300">
+                  <div><span className="text-ink-500">所需工具：</span>{TOOLS.find((t) => t.id === selectedPart.requiredTool)?.nameZh}</div>
+                  <div><span className="text-ink-500">材質：</span>{selectedPart.material}</div>
+                  <div><span className="text-ink-500">功能：</span>{selectedPart.functionZh}</div>
+                  <div><span className="text-ink-500">物理原理：</span>{selectedPart.physicsPrinciple}</div>
+                  {selectedPart.electricalParams && <div><span className="text-ink-500">電氣參數：</span><span className="font-mono text-brand-300">{selectedPart.electricalParams}</span></div>}
+                  {selectedPart.relatedFormula && (
+                    <div className="rounded bg-ink-900 p-1.5"><KaTeXMath latex={selectedPart.relatedFormula} className="text-brand-300" /></div>
+                  )}
+                  {selectedPart.blockedBy.length > 0 && (
+                    <div className="text-amber-300/90">
+                      拆卸前置：{selectedPart.blockedBy.map((id) => device.parts.find((x) => x.id === id)?.nameZh ?? id).join('、')}
+                    </div>
+                  )}
+                  <div><span className="text-ink-500">常見故障：</span>{selectedPart.commonFaults.join('；')}</div>
+                </div>
+
+                {/* Multi-level Deep Dive Breadcrumb (Section 16) */}
+                {selectedPart.deepDive && selectedPart.deepDive.length > 0 && (
+                  <div className="space-y-1.5 border-t border-ink-800 pt-2">
+                    <div className="text-[11px] font-semibold text-brand-300">深入內部構造（點麵包屑切換層級）</div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {selectedPart.deepDive.map((node, i) => (
+                        <button key={i} onClick={() => setDeepDiveIdx(i)}
+                          className={`rounded px-1.5 py-0.5 text-[10px] ${deepDiveIdx === i ? 'bg-brand-500/25 text-brand-200' : 'bg-ink-900 text-ink-400 hover:text-ink-200'}`}>
+                          {i > 0 ? '→ ' : ''}{node.titleZh}
+                        </button>
+                      ))}
+                    </div>
+                    {selectedPart.deepDive[deepDiveIdx] && (
+                      <div className="rounded-lg bg-ink-900 p-2 text-[11px] space-y-1">
+                        <div className="font-semibold text-ink-100">{selectedPart.deepDive[deepDiveIdx].titleZh} ({selectedPart.deepDive[deepDiveIdx].titleEn})</div>
+                        <div className="text-ink-300">{selectedPart.deepDive[deepDiveIdx].summary}</div>
+                        <div className="text-sky-300">原理：{selectedPart.deepDive[deepDiveIdx].principle}</div>
+                        {selectedPart.deepDive[deepDiveIdx].formula && <KaTeXMath latex={selectedPart.deepDive[deepDiveIdx].formula!} className="text-brand-300" />}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-lg border border-ink-800 p-3 text-ink-400">點選 3D 模型中的任意零件即可檢視構造與原理。</div>
+            )}
+
+            {/* Mission Card */}
+            {activeMission && missionEval && (
+              <div className="space-y-2 rounded-xl border border-brand-500/30 bg-brand-500/5 p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-brand-300">{activeMission.title}</span>
+                  <span className="text-amber-400">{'★'.repeat(activeMission.difficulty)}</span>
+                </div>
+                <p className="text-[11px] leading-relaxed text-ink-200">{activeMission.instructions}</p>
+                <div className="space-y-1">
+                  {missionEval.details.map((d, i) => (
+                    <div key={i} className={`flex items-center gap-1.5 text-[11px] ${d.done ? 'text-emerald-300' : 'text-ink-300'}`}>
+                      <CheckCircle2 size={13} className={d.done ? 'text-emerald-400' : 'text-ink-600'} />
+                      <span>{d.label}</span>
+                    </div>
+                  ))}
+                </div>
+                {mode !== 'exam' && activeMission.hints.length > 0 && (
+                  <div className="space-y-1 pt-1">
+                    {hintsShown < activeMission.hints.length && (
+                      <button className="btn-ghost px-2 py-0.5 text-[11px]" onClick={() => setHintsShown((h) => h + 1)}>
+                        <Sparkles size={12} />顯示提示 ({hintsShown}/{activeMission.hints.length})
+                      </button>
+                    )}
+                    {activeMission.hints.slice(0, hintsShown).map((h, i) => (
+                      <div key={i} className="rounded bg-ink-900 px-2 py-1 text-[11px] text-amber-200">提示 {i + 1}：{h}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </aside>
+        ) : (
+          <button onClick={() => setRightOpen(true)} className="border-l border-ink-800 bg-ink-900 px-1 text-ink-400 hover:text-ink-200" title="展開資訊欄"><ChevronLeft size={14} /></button>
+        )}
+      </div>
+
+      {/* Bottom Bar: Parts Tray (零件盤) + Undo / Redo / Save / Complete */}
+      <div className="flex flex-wrap items-center gap-2 border-t border-ink-800 bg-ink-900 px-3 py-2 text-xs">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+          <span className="shrink-0 font-semibold text-ink-400">零件盤 ({state.trayOrder.length})：</span>
+          {state.trayOrder.length === 0 ? (
+            <span className="text-ink-500">尚未拆下零件</span>
+          ) : (
+            state.trayOrder.map((pid) => {
+              const p = device.parts.find((x) => x.id === pid)
+              const st = state.parts[pid]
+              if (!p) return null
+              return (
+                <div key={pid} className="flex shrink-0 items-center gap-1 rounded-lg border border-ink-700 bg-ink-950 px-2 py-1">
+                  <button onClick={() => handleSelectPart(pid)} className="font-medium text-sky-300 hover:underline">{p.nameZh}</button>
+                  <button onClick={() => handleInstallPart(pid, false)} className="rounded bg-brand-500/20 px-1.5 py-0.5 text-[10px] text-brand-200 hover:bg-brand-500/35">裝回</button>
+                  {st?.faulty && (
+                    <button onClick={() => handleInstallPart(pid, true)} className="rounded bg-emerald-600/80 px-1.5 py-0.5 text-[10px] text-white hover:bg-emerald-500">換新裝回</button>
+                  )}
+                </div>
+              )
+            })
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button className="btn-ghost px-2 py-1" onClick={handleUndo} disabled={undoStack.length === 0} title="復原 (Undo)"><Undo2 size={14} /></button>
+          <button className="btn-ghost px-2 py-1" onClick={handleRedo} disabled={redoStack.length === 0} title="重做 (Redo)"><Redo2 size={14} /></button>
+          <button className="btn-ghost px-2 py-1" onClick={() => { setState(createInitialState(device, activeMission)); setUndoStack([]); setRedoStack([]); setFeedback({ kind: 'info', text: '已重置為關卡初始狀態。' }) }}>
+            <RotateCcw size={13} />重來
+          </button>
+          <button className="btn-ghost px-2 py-1" onClick={() => saveStateMut.mutate(state)} disabled={saveStateMut.isPending}>
+            <Save size={13} />儲存進度
+          </button>
+          {activeMission && (
+            <button
+              className={missionEval?.passed ? 'btn-primary px-3 py-1' : 'btn-ghost px-3 py-1 opacity-60'}
+              onClick={() => {
+                if (!missionEval?.passed) {
+                  setFeedback({ kind: 'err', text: `尚未達成全部目標（已完成 ${missionEval?.completedCount}/${missionEval?.totalCount} 項），請查看右側任務清單！` })
+                } else {
+                  completeMut.mutate()
+                }
+              }}
+            >
+              {missionEval?.passed ? <><Star size={13} />完成任務 (+{activeMission.xp_reward} XP)</> : <><ShieldAlert size={13} />檢查答案</>}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

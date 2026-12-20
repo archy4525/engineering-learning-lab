@@ -1,0 +1,6 @@
+# Root requirements.txt for Streamlit Community Cloud auto-install.
+# Local Windows FastAPI backend uses backend/requirements.txt (see setup.bat).
+# Intentionally excludes faster-whisper, torch, opencv, pymupdf to keep cloud RAM & CPU minimal.
+streamlit>=1.41.0
+httpx>=0.28.0
+pydantic>=2.10.0

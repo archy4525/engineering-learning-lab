@@ -1,0 +1,46 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# environments & build output
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+
+# local data — never commit (anchored: source folders such as backend/app/models and
+# frontend/src/pages/materials must stay tracked, and Tailwind skips git-ignored files)
+/data/
+/uploads/
+/downloads/
+/models/
+/cache/
+/logs/
+*.db
+*.sqlite
+*.sqlite3
+
+# textbooks and anything extracted from them
+/materials/
+/materials_cache/
+*.pdf
+*.pptx
+*.docx
+
+# large media, 3D binary models & cloud secrets (never push to GitHub)
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.mp3
+*.wav
+*.m4a
+*.glb
+*.gltf
+*.fbx
+*.obj
+.streamlit/secrets.toml
+

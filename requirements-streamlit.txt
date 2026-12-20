@@ -1,0 +1,5 @@
+# Ultra-lightweight dependency set for Streamlit Community Cloud
+# Intentionally excludes faster-whisper, torch, opencv, pymupdf to keep RAM & CPU minimal.
+streamlit>=1.41.0
+httpx>=0.28.0
+pydantic>=2.10.0
