@@ -8,13 +8,14 @@ export interface Scene3DProps {
   device: DeviceDefinition
   state: AssemblyState
   selectedId: string | null
+  guidedPartId?: string | null
   isolatedId: string | null
   shellTransparent: boolean
   hideShell: boolean
   powerOn: boolean
   flashlightOn: boolean
   quality: QualityPreset
-  onSelectPart: (partId: string) => void
+  onSelectPart: (partId: string | null) => void
   onDoubleClickPart: (partId: string) => void
 }
 
@@ -96,6 +97,7 @@ function PartMesh({
   unlocked,
   faulty,
   selected,
+  guided,
   hovered,
   exploded,
   shellTransparent,
@@ -110,6 +112,7 @@ function PartMesh({
   unlocked: boolean
   faulty: boolean
   selected: boolean
+  guided: boolean
   hovered: boolean
   exploded: number
   shellTransparent: boolean
@@ -128,8 +131,8 @@ function PartMesh({
   const rot: [number, number, number] = part.rotation ?? [0, 0, 0]
   const latchRot: [number, number, number] = part.isLatch && unlocked ? [rot[0] + 0.55, rot[1], rot[2]] : rot
 
-  const emissive = selected ? '#0284c7' : hovered ? '#0ea5e9' : faulty ? '#991b1b' : '#000000'
-  const emInt = selected ? 0.45 : hovered ? 0.25 : faulty ? 0.35 : 0
+  const emissive = selected ? '#0284c7' : guided ? '#f59e0b' : hovered ? '#38bdf8' : faulty ? '#991b1b' : '#000000'
+  const emInt = selected ? 0.5 : guided ? 0.42 : hovered ? 0.16 : faulty ? 0.35 : 0
   const isGlass = part.shape === 'side_panel_vented' || (part.isShell && shellTransparent)
   const opacity = !installed ? 0.12 : isGlass ? (part.shape === 'side_panel_vented' ? 0.28 : 0.22) : 1
 
@@ -147,7 +150,7 @@ function PartMesh({
         onDoubleClick={(e) => { e.stopPropagation(); onDoubleClick(part.id) }}
       >
         <CableMesh points={pts} color={part.color} emissive={emissive} opacity={opacity} />
-        {hovered && <Html position={pts[Math.floor(pts.length / 2)]} center distanceFactor={8}><div className="pointer-events-none whitespace-nowrap rounded bg-slate-950/90 px-2 py-0.5 text-[11px] text-sky-300 border border-sky-500/40">{part.nameZh}</div></Html>}
+        {selected && <Html position={pts[Math.floor(pts.length / 2)]} center distanceFactor={8}><div className="pointer-events-none whitespace-nowrap rounded bg-slate-950/90 px-2 py-0.5 text-[11px] text-sky-300 border border-sky-500/40">{part.nameZh}</div></Html>}
       </group>
     )
   }
@@ -615,9 +618,9 @@ function PartMesh({
         <mesh><boxGeometry args={[sx, sy, sz]} /><meshStandardMaterial {...mat} /></mesh>
       )}
 
-      {(hovered || selected) && (
+      {selected && (
         <Html position={[0, sy / 2 + 0.22, 0]} center distanceFactor={9}>
-          <div className="pointer-events-none whitespace-nowrap rounded-md border border-sky-400/50 bg-slate-950/90 px-2 py-0.5 text-[11px] font-medium text-sky-200 shadow">
+          <div className="pointer-events-none whitespace-nowrap rounded-md border border-sky-400/60 bg-slate-950/95 px-2 py-0.5 text-[11px] font-medium text-sky-200 shadow-lg">
             {part.nameZh} {faulty ? '⚠故障' : ''} {part.isLatch ? (unlocked ? '(已解開)' : '(已鎖定)') : ''}
           </div>
         </Html>
@@ -668,12 +671,13 @@ export default function Scene3D(props: Scene3DProps) {
   })
 
   return (
-    <div className="relative h-full w-full bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950">
+    <div className={`relative h-full w-full bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 ${hoveredId ? 'cursor-pointer' : 'cursor-grab'}`}>
       <Canvas
         dpr={dpr}
         shadows={props.quality === 'high'}
         camera={{ position: props.device.cameraPosition, fov: 44, near: 0.1, far: 100 }}
         gl={{ antialias: props.quality !== 'low', powerPreference: 'low-power' }}
+        onPointerMissed={() => props.onSelectPart(null)}
       >
         <color attach="background" args={['#090e1a']} />
         <ambientLight intensity={props.flashlightOn ? 1.35 : 0.72} />
@@ -691,6 +695,7 @@ export default function Scene3D(props: Scene3DProps) {
               unlocked={!!st?.unlocked}
               faulty={!!st?.faulty}
               selected={props.selectedId === part.id}
+              guided={props.guidedPartId === part.id}
               hovered={hoveredId === part.id}
               exploded={props.state.explodedRatio}
               shellTransparent={props.shellTransparent}
@@ -704,7 +709,7 @@ export default function Scene3D(props: Scene3DProps) {
         })}
       </Canvas>
       <div className="pointer-events-none absolute bottom-2 left-2 rounded-lg border border-ink-800 bg-ink-950/80 px-2.5 py-1 text-[11px] text-ink-300">
-        左鍵拖曳旋轉 · 滾輪縮放 · 右鍵平移 · 單擊檢視零件 · 雙擊直接以目前工具拆卸／解鎖
+        左鍵拖曳旋轉 · 滾輪縮放 · 右鍵平移 · 點擊零件才顯示名稱（點空白處隱藏） · 雙擊直接拆卸／解鎖
       </div>
     </div>
   )

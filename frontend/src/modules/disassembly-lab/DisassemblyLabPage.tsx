@@ -10,7 +10,7 @@ import { DESKTOP_PC_DEVICE } from './devices/desktopPc'
 import { PLANNED_DEVICES } from './devices/extraDevices'
 import { ALL_BUILTIN_DEVICES, DEVICE_CATEGORY_GROUPS } from './devices'
 import {
-  createInitialState, evaluateMission, getNextTeachingStep, markInspected, performInstallOrLock, performRemoveOrUnlock,
+  createInitialState, evaluateMission, getNextTeachingAction, markInspected, performInstallOrLock, performRemoveOrUnlock,
 } from './engine'
 import { TOOLS, type AssemblyState, type DeviceDefinition, type LabMode, type MissionDefinition, type QualityPreset, type ToolId } from './types'
 
@@ -70,7 +70,7 @@ export default function DisassemblyLabPage() {
   const [mode, setMode] = useState<LabMode>('teach')
   const [quality, setQuality] = useState<QualityPreset>('low')
   const [activeTool, setActiveTool] = useState<ToolId>('phillips_screwdriver')
-  const [selectedId, setSelectedId] = useState<string | null>('side_panel_left')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [isolatedId, setIsolatedId] = useState<string | null>(null)
   const [shellTransparent, setShellTransparent] = useState(false)
   const [hideShell, setHideShell] = useState(false)
@@ -169,9 +169,10 @@ export default function DisassemblyLabPage() {
     setState(nxt)
   }
 
-  const handleSelectPart = (partId: string) => {
+  const handleSelectPart = (partId: string | null) => {
     setSelectedId(partId)
     setDeepDiveIdx(0)
+    if (!partId) return
     const p = device.parts.find((x) => x.id === partId)
     if (!p) return
     const next = markInspected(state, partId, p.nameZh, activeTool)
@@ -226,14 +227,15 @@ export default function DisassemblyLabPage() {
   const selectedPart = device.parts.find((p) => p.id === selectedId) ?? null
   const selectedSt = selectedId ? state.parts[selectedId] : null
   const missionEval = activeMission ? evaluateMission(device, state, activeMission) : null
-  const nextStepHint = activeMission && mode === 'teach' ? getNextTeachingStep(device, state, activeMission) : null
+  const nextAction = activeMission && mode === 'teach' ? getNextTeachingAction(device, state, activeMission) : null
+  const guidedPartId = nextAction?.partId ?? null
   const completedMap = missionsQ.data?.completed ?? {}
 
   const switchDevice = (newId: string) => {
     setDeviceId(newId)
     const dev = allDevices.find((d) => d.id === newId)
     setMissionId(dev?.missions[0]?.mission_id ?? 'free')
-    setSelectedId(dev?.parts[0]?.id ?? null)
+    setSelectedId(null)
   }
 
   return (
@@ -304,18 +306,50 @@ export default function DisassemblyLabPage() {
         </button>
       </div>
 
-      {/* Teaching Hint / Feedback Banner */}
-      {(feedback || nextStepHint) && (
-        <div className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs ${
-          feedback?.kind === 'err' ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
-            : feedback?.kind === 'ok' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
-              : 'border-brand-500/30 bg-brand-500/10 text-brand-200'
-        }`}>
-          <span>{feedback ? feedback.text : `教學引導：${nextStepHint}`}</span>
-          {activeMission && (
-            <span className="font-mono text-[11px]">
-              目標 {missionEval?.completedCount}/{missionEval?.totalCount} · 錯誤 {state.errorsCount} 次 · +{activeMission.xp_reward} XP
-            </span>
+      {/* Teaching Guide + Actionable Next-Step Bar */}
+      {(nextAction || feedback) && (
+        <div className="flex flex-col border-b border-ink-800 text-xs">
+          {nextAction && (
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-500/10 px-3 py-1.5 text-amber-100">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[11px] font-bold text-amber-300">下一步</span>
+                <span className="font-medium">{nextAction.text}</span>
+                {nextAction.requiredTool && activeTool !== nextAction.requiredTool && (
+                  <button
+                    onClick={() => setActiveTool(nextAction.requiredTool!)}
+                    className="rounded-md border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/35"
+                  >
+                    🔧 一鍵切換為「{TOOLS.find((t) => t.id === nextAction.requiredTool)?.nameZh}」
+                  </button>
+                )}
+                {nextAction.requiredTool && activeTool === nextAction.requiredTool && (
+                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">✓ 工具已就緒</span>
+                )}
+                {nextAction.partId && (
+                  <button
+                    onClick={() => handleSelectPart(nextAction.partId!)}
+                    className="rounded-md border border-sky-400/50 bg-sky-500/20 px-2 py-0.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/35"
+                  >
+                    🎯 標示此零件位置
+                  </button>
+                )}
+              </div>
+              {activeMission && (
+                <span className="font-mono text-[11px] text-ink-300">
+                  目標 {missionEval?.completedCount}/{missionEval?.totalCount} · 錯誤 {state.errorsCount} 次 · +{activeMission.xp_reward} XP
+                </span>
+              )}
+            </div>
+          )}
+          {feedback && (
+            <div className={`flex items-center justify-between gap-2 px-3 py-1 text-[11px] ${
+              feedback.kind === 'err' ? 'bg-rose-500/15 text-rose-200'
+                : feedback.kind === 'ok' ? 'bg-emerald-500/15 text-emerald-200'
+                  : 'bg-brand-500/10 text-brand-200'
+            }`}>
+              <span>{feedback.text}</span>
+              <button onClick={() => setFeedback(null)} className="text-ink-400 hover:text-ink-100">✕</button>
+            </div>
           )}
         </div>
       )}
@@ -361,7 +395,10 @@ export default function DisassemblyLabPage() {
                         selectedId === p.id ? 'bg-brand-500/20 text-brand-200' : 'text-ink-300 hover:bg-ink-800'
                       }`}
                     >
-                      <span className="truncate">{p.nameZh}</span>
+                      <span className="flex items-center gap-1 truncate">
+                        {guidedPartId === p.id && <span className="rounded bg-amber-500/25 px-1 text-[9px] font-bold text-amber-300">下一步</span>}
+                        <span className="truncate">{p.nameZh}</span>
+                      </span>
                       <span className="shrink-0 font-mono text-[10px]">
                         {st?.faulty ? <span className="text-rose-400">故障</span>
                           : p.isLatch ? (st?.unlocked ? <span className="text-amber-300">已開</span> : <span className="text-ink-500">鎖定</span>)
@@ -391,6 +428,7 @@ export default function DisassemblyLabPage() {
                 device={device}
                 state={state}
                 selectedId={selectedId}
+                guidedPartId={guidedPartId}
                 isolatedId={isolatedId}
                 shellTransparent={shellTransparent}
                 hideShell={hideShell}

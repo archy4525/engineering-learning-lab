@@ -268,8 +268,16 @@ export function evaluateMission(device: DeviceDefinition, state: AssemblyState, 
   return { passed: completedCount === details.length && details.length > 0, completedCount, totalCount: details.length, details }
 }
 
-/** Compute the immediate next actionable step in Teaching Mode using topological dependency traversal. */
-export function getNextTeachingStep(device: DeviceDefinition, state: AssemblyState, mission: MissionDefinition): string | null {
+export interface NextTeachingAction {
+  text: string
+  partId?: string
+  partName?: string
+  requiredTool?: ToolId
+  actionKind: 'remove' | 'unlock' | 'install' | 'replace' | 'inspect' | 'measure' | 'done'
+}
+
+/** Compute structured next actionable step in Teaching Mode using topological dependency traversal. */
+export function getNextTeachingAction(device: DeviceDefinition, state: AssemblyState, mission: MissionDefinition): NextTeachingAction {
   const findFirstBlocker = (partId: string, visited = new Set<string>()): PartDefinition | null => {
     if (visited.has(partId)) return null
     visited.add(partId)
@@ -287,43 +295,112 @@ export function getNextTeachingStep(device: DeviceDefinition, state: AssemblySta
   for (const cond of mission.success_conditions) {
     if (cond.type === 'part_inspected' && !state.parts[cond.part_id]?.inspected) {
       const p = device.parts.find((x) => x.id === cond.part_id)
-      return p ? `請點選「${p.nameZh}」查看名稱與功能` : null
+      if (p) return { text: `請點擊「${p.nameZh}」查看名稱與功能`, partId: p.id, partName: p.nameZh, actionKind: 'inspect' }
     }
     if (cond.type === 'part_measured' && !state.parts[cond.part_id]?.measured) {
       const p = device.parts.find((x) => x.id === cond.part_id)
-      return p ? `請切換工具為「數位三用電表」或「紅外線溫度計」，再點選「${p.nameZh}」量測` : null
+      if (p) {
+        return {
+          text: `請切換「數位三用電表」再點擊「${p.nameZh}」進行量測`,
+          partId: p.id,
+          partName: p.nameZh,
+          requiredTool: 'multimeter',
+          actionKind: 'measure',
+        }
+      }
     }
     if (cond.type === 'part_removed' && state.parts[cond.part_id]?.installed) {
       const target = findFirstBlocker(cond.part_id)
-      if (target) return `請先用「${toolName(target.requiredTool)}」${target.isLatch ? '解開' : '拆卸'}「${target.nameZh}」`
+      if (target) {
+        return {
+          text: `請先用「${toolName(target.requiredTool)}」${target.isLatch ? '解開' : '拆卸'}「${target.nameZh}」`,
+          partId: target.id,
+          partName: target.nameZh,
+          requiredTool: target.requiredTool,
+          actionKind: target.isLatch ? 'unlock' : 'remove',
+        }
+      }
     }
     if (cond.type === 'part_replaced' && (!state.parts[cond.part_id]?.replaced || !state.parts[cond.part_id]?.installed)) {
       const st = state.parts[cond.part_id]
       if (st?.installed && st.faulty) {
         const target = findFirstBlocker(cond.part_id)
-        if (target) return `請先用「${toolName(target.requiredTool)}」${target.isLatch ? '解開' : '拆卸'}「${target.nameZh}」`
+        if (target) {
+          return {
+            text: `請先用「${toolName(target.requiredTool)}」${target.isLatch ? '解開' : '拆卸'}「${target.nameZh}」`,
+            partId: target.id,
+            partName: target.nameZh,
+            requiredTool: target.requiredTool,
+            actionKind: target.isLatch ? 'unlock' : 'remove',
+          }
+        }
       } else {
         const p = device.parts.find((x) => x.id === cond.part_id)
-        return p ? `請在下方零件盤對「${p.nameZh}」點選「更換新品並裝回」（工具：${toolName(p.requiredTool)}）` : null
+        if (p) {
+          return {
+            text: `請用「${toolName(p.requiredTool)}」在下方零件盤對「${p.nameZh}」點選「更換新品並裝回」`,
+            partId: p.id,
+            partName: p.nameZh,
+            requiredTool: p.requiredTool,
+            actionKind: 'replace',
+          }
+        }
       }
     }
     if (cond.type === 'part_installed' && (!state.parts[cond.part_id]?.installed || state.parts[cond.part_id]?.faulty)) {
       const p = device.parts.find((x) => x.id === cond.part_id)
-      if (p) return `請切換「${toolName(p.requiredTool)}」，從零件盤安裝／接回「${p.nameZh}」`
+      if (p) {
+        return {
+          text: `請切換「${toolName(p.requiredTool)}」，從下方零件盤裝回「${p.nameZh}」`,
+          partId: p.id,
+          partName: p.nameZh,
+          requiredTool: p.requiredTool,
+          actionKind: 'install',
+        }
+      }
     }
     if (cond.type === 'all_parts_installed') {
       const missing = device.parts.find((p) => !p.isLatch && !state.parts[p.id]?.installed && (p.installRequires ?? []).every((r) => state.parts[r]?.installed))
-      if (missing) return `請用「${toolName(missing.requiredTool)}」從零件盤裝回「${missing.nameZh}」`
+      if (missing) {
+        return {
+          text: `請用「${toolName(missing.requiredTool)}」從下方零件盤裝回「${missing.nameZh}」`,
+          partId: missing.id,
+          partName: missing.nameZh,
+          requiredTool: missing.requiredTool,
+          actionKind: 'install',
+        }
+      }
       const latch = device.parts.find((p) => p.isLatch && state.parts[p.id]?.unlocked)
-      if (latch) return `請用「${toolName(latch.requiredTool)}」扣回卡榫「${latch.nameZh}」`
+      if (latch) {
+        return {
+          text: `請用「${toolName(latch.requiredTool)}」扣回卡榫「${latch.nameZh}」`,
+          partId: latch.id,
+          partName: latch.nameZh,
+          requiredTool: latch.requiredTool,
+          actionKind: 'install',
+        }
+      }
     }
     if (cond.type === 'all_removable_removed') {
       const nextRem = device.parts.find((p) => p.removable && !p.isLatch && state.parts[p.id]?.installed)
       if (nextRem) {
         const target = findFirstBlocker(nextRem.id)
-        if (target) return `請用「${toolName(target.requiredTool)}」${target.isLatch ? '解開' : '拆卸'}「${target.nameZh}」`
+        if (target) {
+          return {
+            text: `請用「${toolName(target.requiredTool)}」${target.isLatch ? '解開' : '拆卸'}「${target.nameZh}」`,
+            partId: target.id,
+            partName: target.nameZh,
+            requiredTool: target.requiredTool,
+            actionKind: target.isLatch ? 'unlock' : 'remove',
+          }
+        }
       }
     }
   }
-  return '所有條件已達成！請點選下方「完成任務」領取 XP。'
+  return { text: '所有條件已達成！請點選右下角「檢查答案」完成任務領取 XP。', actionKind: 'done' }
+}
+
+/** Compute the immediate next actionable step text in Teaching Mode. */
+export function getNextTeachingStep(device: DeviceDefinition, state: AssemblyState, mission: MissionDefinition): string | null {
+  return getNextTeachingAction(device, state, mission).text
 }
