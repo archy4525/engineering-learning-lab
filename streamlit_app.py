@@ -63,13 +63,14 @@ with tab_app:
             "目前 FRONTEND_URL 指向本機 `http://localhost:5173`。若已部署至 Streamlit Community Cloud，"
             "請先將 `frontend/dist` 免費部署至 Cloudflare Pages / Vercel / GitHub Pages，再把網址填入 Streamlit Secrets 的 `FRONTEND_URL`。"
         )
-    url = st.text_input(
+    url_input = st.text_input(
         "靜態 React 前端網址（雲端填 Cloudflare Pages / Vercel / Netlify 網址；本機填 http://localhost:5173）",
         value=FRONTEND_URL,
     )
+    url = url_input.strip() if url_input.strip().startswith(("http://", "https://")) else DEFAULT_FRONTEND
     col1, col2 = st.columns([1, 3])
     with col1:
-        embed = st.checkbox("於此頁內嵌開啟（iframe）", value=False)
+        embed = st.checkbox("於此頁內嵌開啟（iframe）", value=True)
     with col2:
         st.link_button("🚀 新分頁全螢幕開啟完整 Engineering Learning Lab", url)
     if embed:
