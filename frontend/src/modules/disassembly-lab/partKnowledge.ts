@@ -1,4 +1,12 @@
-import type { DeviceDefinition, PartDefinition } from './types'
+import { TOOLS, type DeviceDefinition, type PartDefinition } from './types'
+
+function readingModeLabel(mode: NonNullable<PartDefinition['meterReadingNormal']>['mode']): string {
+  return mode === 'AIRFLOW' ? '風速' : `${mode} 檔`
+}
+
+function recommendedMeasureToolName(part: PartDefinition): string {
+  return TOOLS.find((t) => t.id === (part.measureTool ?? 'multimeter'))?.nameZh ?? '數位三用電表'
+}
 
 export interface ResolvedPartKnowledge {
   f01_nameZh: string
@@ -185,7 +193,7 @@ export function resolvePartKnowledge(
     ? part.faultSymptoms
     : part.meterReadingFaulty
       ? [
-          `量測異常：${part.meterReadingFaulty.mode} 讀值呈現 ${part.meterReadingFaulty.value}（${part.meterReadingFaulty.note}）`,
+          `量測異常（${readingModeLabel(part.meterReadingFaulty.mode)}）：${part.meterReadingFaulty.value}（${part.meterReadingFaulty.note}）`,
           `對應功能「${part.functionZh}」失效或效能大幅下降。`,
         ]
       : [
@@ -195,7 +203,7 @@ export function resolvePartKnowledge(
   const defaultTestMethod = part.virtualTestMethod
     ? part.virtualTestMethod
     : part.meterReadingNormal
-      ? `切換「數位三用電表」至 ${part.meterReadingNormal.mode} 檔量測：正常值 ${part.meterReadingNormal.value}（${part.meterReadingNormal.note}）。`
+      ? `使用「${recommendedMeasureToolName(part)}」量測（${readingModeLabel(part.meterReadingNormal.mode)}）：正常值 ${part.meterReadingNormal.value}（${part.meterReadingNormal.note}）。`
       : '使用放大鏡檢查外觀變形、氧化、燒蝕或鬆動，必要時搭配三用電表／紅外線溫度計驗證。'
 
   return {
