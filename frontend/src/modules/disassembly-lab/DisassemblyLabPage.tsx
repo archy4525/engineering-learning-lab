@@ -14,7 +14,7 @@ import {
   createInitialState, evaluateMission, getNextTeachingAction, markInspected, performInstallOrLock, performRemoveOrUnlock,
 } from './engine'
 import { resolvePartKnowledge } from './partKnowledge'
-import { MEASURING_TOOLS, TOOLS, type AssemblyState, type DeviceDefinition, type LabMode, type MissionDefinition, type QualityPreset, type SubAssemblyDefinition, type ToolId } from './types'
+import { MEASURING_TOOLS, TOOLS, toolSatisfies, type AssemblyState, type DeviceDefinition, type LabMode, type MissionDefinition, type QualityPreset, type SubAssemblyDefinition, type ToolId } from './types'
 import { recordResidentialRepair } from './devices/residential/residentialMissions'
 
 // Strictly lazy-loaded 3D bundle: Three.js / R3F / Drei only load when entering this page!
@@ -79,6 +79,7 @@ export default function DisassemblyLabPage() {
   const [mode, setMode] = useState<LabMode>('teach')
   const [quality, setQuality] = useState<QualityPreset>('low')
   const [activeTool, setActiveTool] = useState<ToolId>('phillips_screwdriver')
+  const [autoTool, setAutoTool] = useState(true)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [isolatedId, setIsolatedId] = useState<string | null>(null)
   const [shellTransparent, setShellTransparent] = useState(false)
@@ -246,33 +247,50 @@ export default function DisassemblyLabPage() {
     if (!partId) return
     const p = activeViewDevice.parts.find((x) => x.id === partId)
     if (!p) return
-    const next = markInspected(activeViewState, partId, p.nameZh, activeTool)
+    let clickTool = activeTool
+    let autoSwitched = false
+    if (autoTool && !currentSubEntry && activeMission && mode === 'teach') {
+      const na = getNextTeachingAction(activeViewDevice, activeViewState, activeMission)
+      if (na?.actionKind === 'measure' && na.partId === partId && na.requiredTool && na.requiredTool !== activeTool) {
+        clickTool = na.requiredTool
+        autoSwitched = true
+        setActiveTool(clickTool)
+      }
+    }
+    const next = markInspected(activeViewState, partId, p.nameZh, clickTool)
     if (next !== activeViewState) setActiveViewState(next)
 
-    const toolLabel = TOOLS.find((t) => t.id === activeTool)?.nameZh ?? '儀器'
-    if (MEASURING_TOOLS.includes(activeTool)) {
+    const toolLabel = TOOLS.find((t) => t.id === clickTool)?.nameZh ?? '儀器'
+    if (MEASURING_TOOLS.includes(clickTool)) {
       const st = activeViewState.parts[partId]
       const rd = st?.faulty ? p.meterReadingFaulty : p.meterReadingNormal
-      if (rd?.mode === 'AIRFLOW' && activeTool !== 'anemometer') {
+      if (rd?.mode === 'AIRFLOW' && clickTool !== 'anemometer') {
         setFeedback({ kind: 'info', text: `【${toolLabel}不適用】${p.nameZh} 是濾材零件，量不到風速——請切換「風速計」量測出風口風速，或用放大鏡目視檢查積塵。` })
       } else if (rd) {
         const modeLabel = rd.mode === 'AIRFLOW' ? '風速' : rd.mode
-        setFeedback({ kind: st?.faulty ? 'err' : 'ok', text: `【${toolLabel}量測】${p.nameZh}（${modeLabel}）：${rd.value} — ${rd.note}` })
+        setFeedback({ kind: st?.faulty ? 'err' : 'ok', text: `【${toolLabel}量測${autoSwitched ? ' · 已自動切換' : ''}】${p.nameZh}（${modeLabel}）：${rd.value} — ${rd.note}` })
       } else {
         setFeedback({ kind: 'info', text: `【${toolLabel}檢測】${p.nameZh} 讀數在正常範圍內。` })
       }
-    } else if (activeTool === 'magnifier') {
+    } else if (clickTool === 'magnifier') {
       const st = activeViewState.parts[partId]
       const view = st?.faulty ? `發現異常：${p.commonFaults[0] ?? '表面有破損或積垢'}` : (p.magnifierDetail ?? p.material)
       setFeedback({ kind: st?.faulty ? 'err' : 'info', text: `【放大鏡細節】${p.nameZh}：${view}` })
-    } else if (activeTool === 'endoscope') {
+    } else if (clickTool === 'endoscope') {
       const st = activeViewState.parts[partId]
       const view = st?.faulty ? `發現異常：${p.commonFaults[0] ?? '內部有沉積'}` : `內部狀態良好。${p.internalStructure ?? ''}`
       setFeedback({ kind: st?.faulty ? 'err' : 'info', text: `【管路內視鏡】${p.nameZh}：${view}` })
-    } else if (activeTool === 'caliper' || activeTool === 'spirit_level') {
+    } else if (clickTool === 'caliper' || clickTool === 'spirit_level') {
       const spec = p.dimensionsWeight ?? p.mechanicalSpecs ?? p.material
       setFeedback({ kind: 'info', text: `【${toolLabel}】${p.nameZh}：${spec}` })
     }
+  }
+
+  const toolNameOf = (id: ToolId) => TOOLS.find((t) => t.id === id)?.nameZh ?? id
+  const resolveActionTool = (required: ToolId): { tool: ToolId; switched: boolean } => {
+    if (!autoTool || toolSatisfies(required, activeTool)) return { tool: activeTool, switched: false }
+    setActiveTool(required)
+    return { tool: required, switched: true }
   }
 
   const handleRemoveSelected = (partId: string) => {
@@ -281,7 +299,9 @@ export default function DisassemblyLabPage() {
       setActiveViewState((s) => ({ ...s, errorsCount: s.errorsCount + 1 }))
       return
     }
-    const { next, check } = performRemoveOrUnlock(activeViewDevice, activeViewState, partId, activeTool)
+    const partDef = activeViewDevice.parts.find((x) => x.id === partId)
+    const { tool: actionTool, switched } = resolveActionTool(partDef?.requiredTool ?? activeTool)
+    const { next, check } = performRemoveOrUnlock(activeViewDevice, activeViewState, partId, actionTool)
     if (!check.ok) {
       setActiveViewState(next)
       setFeedback({ kind: 'err', text: check.reason ?? '無法拆卸此零件' })
@@ -289,7 +309,8 @@ export default function DisassemblyLabPage() {
     }
     commitState(next)
     const p = activeViewDevice.parts.find((x) => x.id === partId)!
-    setFeedback({ kind: 'ok', text: p.isLatch ? `已解除「${p.nameZh}」卡榫！` : `已拆卸「${p.nameZh}」並放入下方零件盤。` })
+    const swappedNote = switched ? `已自動切換至「${toolNameOf(actionTool)}」` : ''
+    setFeedback({ kind: 'ok', text: `${swappedNote}${p.isLatch ? `已解除「${p.nameZh}」卡榫！` : `已拆卸「${p.nameZh}」並放入下方零件盤。`}` })
   }
 
   const handleInstallPart = (partId: string, asReplacement = false) => {
@@ -297,7 +318,9 @@ export default function DisassemblyLabPage() {
       setFeedback({ kind: 'err', text: '安全警告！安裝零件前請先關閉電源！' })
       return
     }
-    const { next, check } = performInstallOrLock(activeViewDevice, activeViewState, partId, activeTool, asReplacement)
+    const partDef = activeViewDevice.parts.find((x) => x.id === partId)
+    const { tool: actionTool, switched } = resolveActionTool(partDef?.requiredTool ?? activeTool)
+    const { next, check } = performInstallOrLock(activeViewDevice, activeViewState, partId, actionTool, asReplacement)
     if (!check.ok) {
       setActiveViewState(next)
       setFeedback({ kind: 'err', text: check.reason ?? '無法安裝此零件' })
@@ -305,7 +328,8 @@ export default function DisassemblyLabPage() {
     }
     commitState(next)
     const p = activeViewDevice.parts.find((x) => x.id === partId)!
-    setFeedback({ kind: 'ok', text: p.isLatch ? `已鎖緊「${p.nameZh}」卡榫！` : asReplacement ? `已更換全新「${p.nameZh}」並裝回原位！` : `已將「${p.nameZh}」裝回原位！` })
+    const swappedNote = switched ? `已自動切換至「${toolNameOf(actionTool)}」並` : ''
+    setFeedback({ kind: 'ok', text: p.isLatch ? `${swappedNote}已鎖緊「${p.nameZh}」卡榫！` : asReplacement ? `${swappedNote}已更換全新「${p.nameZh}」並裝回原位！` : `${swappedNote}已將「${p.nameZh}」裝回原位！` })
   }
 
   const selectedPart = activeViewDevice.parts.find((p) => p.id === selectedId) ?? null
@@ -496,6 +520,13 @@ export default function DisassemblyLabPage() {
               <span className="label flex items-center gap-1"><Wrench size={12} />虛擬工具箱</span>
               <button className="btn-ghost px-1 py-0.5" onClick={() => setLeftOpen(false)}><ChevronLeft size={14} /></button>
             </div>
+            <button
+              onClick={() => setAutoTool((v) => !v)}
+              title="開啟時，拆卸、安裝與任務量測會自動切到正確工具，不用頻繁手動換；關閉則恢復手動選工具。"
+              className={`rounded-md border px-2 py-1 text-left text-[11px] ${autoTool ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200' : 'border-ink-700 text-ink-400 hover:border-ink-600'}`}
+            >
+              智慧切換工具：{autoTool ? '開啟（自動換對的工具）' : '關閉（手動選工具）'}
+            </button>
             <div className="grid grid-cols-2 gap-1">
               {TOOLS.map((t) => (
                 <button
