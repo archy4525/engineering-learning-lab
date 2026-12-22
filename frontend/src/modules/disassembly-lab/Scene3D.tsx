@@ -9,9 +9,12 @@ export interface Scene3DProps {
   state: AssemblyState
   selectedId: string | null
   guidedPartId?: string | null
+  relatedPartIds?: string[]
   isolatedId: string | null
   shellTransparent: boolean
   hideShell: boolean
+  sectionCut?: number | null
+  focusVersion?: number
   powerOn: boolean
   flashlightOn: boolean
   quality: QualityPreset
@@ -98,9 +101,11 @@ function PartMesh({
   faulty,
   selected,
   guided,
+  related,
   hovered,
   exploded,
   shellTransparent,
+  clippingPlanes,
   powerOn,
   pcbTex,
   onHover,
@@ -113,9 +118,11 @@ function PartMesh({
   faulty: boolean
   selected: boolean
   guided: boolean
+  related: boolean
   hovered: boolean
   exploded: number
   shellTransparent: boolean
+  clippingPlanes: THREE.Plane[]
   powerOn: boolean
   pcbTex: THREE.CanvasTexture
   onHover: (id: string | null) => void
@@ -131,8 +138,8 @@ function PartMesh({
   const rot: [number, number, number] = part.rotation ?? [0, 0, 0]
   const latchRot: [number, number, number] = part.isLatch && unlocked ? [rot[0] + 0.55, rot[1], rot[2]] : rot
 
-  const emissive = selected ? '#0284c7' : guided ? '#f59e0b' : hovered ? '#38bdf8' : faulty ? '#991b1b' : '#000000'
-  const emInt = selected ? 0.5 : guided ? 0.42 : hovered ? 0.16 : faulty ? 0.35 : 0
+  const emissive = selected ? '#0284c7' : guided ? '#f59e0b' : related ? '#10b981' : hovered ? '#38bdf8' : faulty ? '#991b1b' : '#000000'
+  const emInt = selected ? 0.5 : guided ? 0.42 : related ? 0.28 : hovered ? 0.16 : faulty ? 0.35 : 0
   const isGlass = part.shape === 'side_panel_vented' || (part.isShell && shellTransparent)
   const opacity = !installed ? 0.12 : isGlass ? (part.shape === 'side_panel_vented' ? 0.28 : 0.22) : 1
 
@@ -163,6 +170,7 @@ function PartMesh({
     emissiveIntensity: emInt,
     transparent: opacity < 1,
     opacity,
+    clippingPlanes,
     roughness: part.kind === 'fastener' || part.kind === 'cooling' ? 0.3 : 0.58,
     metalness: part.kind === 'fastener' || part.kind === 'cooling' ? 0.72 : 0.2,
   }
@@ -638,10 +646,57 @@ function hasWebGL(): boolean {
   }
 }
 
+function CameraFocusRig({
+  targetPos,
+  focusVersion,
+}: {
+  targetPos: [number, number, number] | null
+  focusVersion: number
+}) {
+  const goalTarget = useRef<THREE.Vector3 | null>(null)
+  const goalCam = useRef<THREE.Vector3 | null>(null)
+
+  useEffect(() => {
+    if (!focusVersion || !targetPos) return
+    const t = new THREE.Vector3(targetPos[0], targetPos[1], targetPos[2])
+    goalTarget.current = t
+    goalCam.current = t.clone().add(new THREE.Vector3(1.5, 1.0, 2.0))
+  }, [focusVersion, targetPos])
+
+  useFrame((state, delta) => {
+    if (!goalTarget.current || !goalCam.current) return
+    const step = Math.min(1, delta * 5.5)
+    state.camera.position.lerp(goalCam.current, step)
+    const controls = state.controls as { target?: THREE.Vector3; update?: () => void } | null
+    if (controls?.target) {
+      controls.target.lerp(goalTarget.current, step)
+      controls.update?.()
+    }
+    if (state.camera.position.distanceTo(goalCam.current) < 0.04) {
+      goalTarget.current = null
+      goalCam.current = null
+    }
+  })
+
+  return null
+}
+
 export default function Scene3D(props: Scene3DProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [webglOk] = useState(() => hasWebGL())
   const pcbTex = useMemo(() => makePcbTexture(), [])
+  const clippingPlanes = useMemo(
+    () => (typeof props.sectionCut === 'number' ? [new THREE.Plane(new THREE.Vector3(0, 0, -1), props.sectionCut)] : []),
+    [props.sectionCut],
+  )
+  const relatedSet = useMemo(() => new Set(props.relatedPartIds ?? []), [props.relatedPartIds])
+  const focusTargetPos = useMemo<[number, number, number] | null>(() => {
+    if (!props.selectedId) return null
+    const p = props.device.parts.find((x) => x.id === props.selectedId)
+    if (!p) return null
+    const e = props.state.explodedRatio
+    return [p.position[0] + p.explodeOffset[0] * e, p.position[1] + p.explodeOffset[1] * e, p.position[2] + p.explodeOffset[2] * e]
+  }, [props.device.parts, props.selectedId, props.state.explodedRatio])
 
   // Release dynamically generated GPU texture on unmount
   useEffect(() => () => pcbTex.dispose(), [pcbTex])
@@ -676,7 +731,7 @@ export default function Scene3D(props: Scene3DProps) {
         dpr={dpr}
         shadows={props.quality === 'high'}
         camera={{ position: props.device.cameraPosition, fov: 44, near: 0.1, far: 100 }}
-        gl={{ antialias: props.quality !== 'low', powerPreference: 'low-power' }}
+        gl={{ antialias: props.quality !== 'low', powerPreference: 'low-power', localClippingEnabled: true }}
         onPointerMissed={() => props.onSelectPart(null)}
       >
         <color attach="background" args={['#090e1a']} />
@@ -684,7 +739,8 @@ export default function Scene3D(props: Scene3DProps) {
         <directionalLight position={[6, 8, 6]} intensity={props.flashlightOn ? 1.6 : 1.15} />
         <directionalLight position={[-5, -3, -5]} intensity={0.45} color="#7dd3fc" />
         <gridHelper args={[10, 20, '#1e293b', '#0f172a']} position={[0, -1.75, 0]} />
-        <OrbitControls makeDefault target={props.device.cameraTarget ?? [0, 0, 0]} enableDamping dampingFactor={0.08} minDistance={1.6} maxDistance={11} />
+        <OrbitControls makeDefault target={props.device.cameraTarget ?? [0, 0, 0]} enableDamping dampingFactor={0.08} minDistance={1.0} maxDistance={11} />
+        <CameraFocusRig targetPos={focusTargetPos} focusVersion={props.focusVersion ?? 0} />
         {visibleParts.map((part) => {
           const st = props.state.parts[part.id]
           return (
@@ -696,9 +752,11 @@ export default function Scene3D(props: Scene3DProps) {
               faulty={!!st?.faulty}
               selected={props.selectedId === part.id}
               guided={props.guidedPartId === part.id}
+              related={relatedSet.has(part.id)}
               hovered={hoveredId === part.id}
               exploded={props.state.explodedRatio}
               shellTransparent={props.shellTransparent}
+              clippingPlanes={clippingPlanes}
               powerOn={props.powerOn}
               pcbTex={pcbTex}
               onHover={setHoveredId}
@@ -709,7 +767,7 @@ export default function Scene3D(props: Scene3DProps) {
         })}
       </Canvas>
       <div className="pointer-events-none absolute bottom-2 left-2 rounded-lg border border-ink-800 bg-ink-950/80 px-2.5 py-1 text-[11px] text-ink-300">
-        左鍵拖曳旋轉 · 滾輪縮放 · 右鍵平移 · 點擊零件才顯示名稱（點空白處隱藏） · 雙擊直接拆卸／解鎖
+        左鍵拖曳旋轉 · 滾輪縮放 · 右鍵平移 · 點擊零件顯示知識卡與關聯高亮 · 雙擊直接拆卸／解鎖
       </div>
     </div>
   )

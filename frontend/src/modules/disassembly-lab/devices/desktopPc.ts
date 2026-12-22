@@ -1,4 +1,8 @@
 import type { DeviceDefinition, MissionDefinition, PartDefinition } from '../types'
+import { REAL_DEVICE_PROFILES } from './realModelSources'
+import { SUB_ASSEMBLIES_A } from './realSubAssembliesA'
+
+const DELL_7090_PROFILE = REAL_DEVICE_PROFILES.desktop_pc
 
 // Coordinate frame: Desktop ATX mid-tower centered around origin
 // X: rear (-1.8) -> front (+1.8)
@@ -121,6 +125,20 @@ const PC_PARTS: PartDefinition[] = [
     commonFaults: ['未接導致硬碟完全不轉也不被 BIOS 偵測'],
     meterReadingNormal: { mode: 'DCV', value: '+5.02 V / +12.01 V', note: '硬碟電源軌正常。' },
     meterReadingFaulty: { mode: 'DCV', value: '0.00 V', note: 'SATA 電源線未插或斷路。' },
+  },
+  {
+    id: 'cable_front_io', nameZh: '前置開關機與 USB-C / 音訊排線束', nameEn: 'Front Panel Power & USB-C I/O Harness', kind: 'cable', shape: 'cable_tube',
+    oemPartNumber: 'Dell OptiPlex 7090 MT Front I/O Cable Assembly',
+    color: '#38bdf8', accentColor: '#0f172a', position: [1.1, -0.75, -0.15], size: [0.12, 0.5, 0.12],
+    cablePoints: [[1.72, 0.45, 0.15], [1.45, -0.35, 0.18], [0.85, -0.78, 0.05], [0.35, -0.78, -0.44]],
+    explodeOffset: [0.8, -0.35, 0.9], requiredTool: 'hand', removable: true,
+    blockedBy: ['side_panel_left'], installRequires: ['chassis', 'motherboard'],
+    material: '28AWG 屏蔽多芯線束＋防呆杜邦接頭',
+    locationInDevice: '由前面板電源開關與 USB-C 模組沿機殼右前側走線至 P9XHK 主機板右下角 F_PANEL 針座。',
+    functionZh: '傳遞電源開關觸發訊號 (PWR_SW)、硬碟指示燈與前置 USB 3.2 Gen 2 / 3.5mm 音訊。',
+    physicsPrinciple: '瞬動開關拉低主機板待機 3.3V 訊號觸發 Super I/O 啟動電源時序',
+    relatedPartIds: ['front_panel', 'motherboard', 'chipset'],
+    commonFaults: ['前框拆卸時未拔線拉斷接頭', '開機微動開關氧化卡鍵'],
   },
 
   // ---- RAM Module, Latches & Slot ----
@@ -254,13 +272,25 @@ const PC_PARTS: PartDefinition[] = [
 
   // ---- Storage (SSD, HDD, M.2) ----
   {
-    id: 'm2_ssd', nameZh: 'M.2 NVMe 固態硬碟', nameEn: 'M.2 NVMe SSD', kind: 'storage', shape: 'm2_ssd',
+    id: 'm2_screw', nameZh: 'M.2 NVMe 尾端固定微螺絲 (M2×3)', nameEn: 'M.2 2280 Standoff Retention Screw', kind: 'fastener', shape: 'screw_phillips',
+    oemPartNumber: 'Dell M2×3.5 專用固定螺絲',
+    color: '#e2e8f0', position: [-0.94, 0.06, -0.35], rotation: [Math.PI / 2, 0, 0], size: [0.1, 0.1, 0.1], explodeOffset: [-0.3, 0.1, 0.95],
+    requiredTool: 'tweezers', removable: true, blockedBy: ['side_panel_left', 'gpu'], installRequires: ['m2_ssd'],
+    material: '鍍鎳碳鋼 M2 微型螺絲', locationInDevice: '鎖固於 P9XHK 主機板 M.2 2280 銅柱尾端半圓缺口處。',
+    functionZh: '水平壓緊 M.2 NVMe SSD 防止受熱翹曲造成金手指接觸不良。',
+    physicsPrinciple: '低扭力精準壓緊固定', relatedPartIds: ['m2_ssd', 'motherboard'],
+    commonFaults: ['微螺絲掉落機殼底層或滑牙'],
+  },
+  {
+    id: 'm2_ssd', nameZh: 'M.2 2280 NVMe 固態硬碟 (PCIe 4.0)', nameEn: 'M.2 2280 NVMe SSD', kind: 'storage', shape: 'm2_ssd',
+    oemPartNumber: 'Dell OptiPlex 7090 OEM M.2 2280 PCIe NVMe Class 40 SSD',
     color: '#0f172a', accentColor: '#10b981', position: [-0.58, 0.06, -0.4], size: [0.76, 0.2, 0.06], explodeOffset: [-0.1, 0.0, 0.8],
-    requiredTool: 'tweezers', removable: true, blockedBy: ['side_panel_left', 'gpu'], installRequires: ['motherboard'],
+    requiredTool: 'tweezers', removable: true, blockedBy: ['side_panel_left', 'gpu', 'm2_screw'], installRequires: ['motherboard'],
     material: 'NAND Flash 記憶體顆粒＋NVMe 控制晶片',
     functionZh: '直接走 PCIe 通道的高速系統碟，讀寫速度可達 SATA 的 6–12 倍。',
     physicsPrinciple: '浮閘／電荷捕獲電晶體（Flash）非揮發性儲存電荷',
     electricalParams: '3.3V DC，PCIe 4.0 x4',
+    relatedPartIds: ['m2_screw', 'motherboard', 'cpu'],
     commonFaults: ['高負載寫入過熱降速', '固定小螺絲遺失導致接觸不良'],
   },
   {
@@ -288,14 +318,26 @@ const PC_PARTS: PartDefinition[] = [
 
   // ---- Power Supply Unit (PSU) & Case Fan ----
   {
-    id: 'psu', nameZh: '交換式電源供應器 (PSU)', nameEn: 'ATX Power Supply Unit', kind: 'power', shape: 'psu_unit',
+    id: 'psu_mount_screws', nameZh: '電源供應器背部固定螺絲組 (#6-32×3)', nameEn: 'PSU Rear Mounting Screws', kind: 'fastener', shape: 'screw_phillips',
+    oemPartNumber: 'Dell OptiPlex 7090 #6-32 PSU Mounting Screws',
+    color: '#e2e8f0', position: [-1.82, -1.18, 0.12], rotation: [0, 0, Math.PI / 2], size: [0.15, 0.15, 0.15], explodeOffset: [-1.0, -0.3, 0.2],
+    requiredTool: 'phillips_screwdriver', removable: true, blockedBy: ['side_panel_left'], installRequires: ['psu'],
+    material: '鍍鎳 #6-32 粗牙鋼螺絲', locationInDevice: '機殼後下方 AC 電源座周圍三點鎖固孔。',
+    functionZh: '承受 HU300EPS-00 電源供應器重量並確保金屬外殼與機殼保護接地等電位。',
+    physicsPrinciple: '剪切載荷支撐與接地等電位連接', relatedPartIds: ['psu', 'chassis'],
+    commonFaults: ['未先卸除背部螺絲硬拉造成滑軌變形'],
+  },
+  {
+    id: 'psu', nameZh: 'Dell HU300EPS-00 交換式電源供應器 (300W Platinum)', nameEn: 'Dell HU300EPS-00 (63HW7) 300W 80+ Platinum PSU', kind: 'power', shape: 'psu_unit',
+    oemPartNumber: 'HU300EPS-00 (DP/N 63HW7) / 選配 500W Y7R0X',
     color: '#111827', accentColor: '#f59e0b', position: [-1.05, -1.18, -0.02], size: [1.3, 0.68, 1.32], explodeOffset: [-0.9, -0.7, 0.8],
     requiredTool: 'phillips_screwdriver', removable: true,
-    blockedBy: ['side_panel_left', 'cable_atx_24', 'cable_cpu_8pin', 'cable_pcie_gpu', 'cable_sata_power'], installRequires: ['chassis'],
-    material: '鋼殼＋EMI 濾波＋橋式整流＋高頻變壓器＋主動 PFC＋風扇',
-    functionZh: '將市電 110V/220V AC 轉換為穩定隔離的 +12V、+5V、+3.3V 直流電供全機使用。',
-    physicsPrinciple: '高頻脈波寬度調變（SMPS）隔離變壓與濾波穩壓',
-    electricalParams: '輸入 100–240V AC → 輸出 +12V / +5V / +3.3V（650W 80+ Gold）',
+    blockedBy: ['side_panel_left', 'psu_mount_screws', 'cable_atx_24', 'cable_cpu_8pin', 'cable_pcie_gpu', 'cable_sata_power'], installRequires: ['chassis'],
+    material: '鍍鋅鋼殼＋EMI 濾波＋主動 PFC＋高頻隔離變壓器＋溫控風扇',
+    functionZh: '將市電 AC 100–240V 轉換為高效率 +12V 直流軌供 Dell P9XHK 主機板與週邊使用（80 PLUS Platinum ≥92% 效率）。',
+    physicsPrinciple: '高頻脈波寬度調變（SMPS）隔離變壓與主動功率因數校正 (PFC)',
+    electricalParams: '輸入 100–240V AC 50/60Hz → 額定 300W（選配 500W）80 PLUS Platinum',
+    relatedPartIds: ['psu_mount_screws', 'cable_atx_24', 'cable_cpu_8pin', 'cable_pcie_gpu', 'cable_sata_power'],
     commonFaults: ['背部電源總開關切在 O(關) 或電源線未插', '內部保險絲／MOSFET 燒毀無 5VSB 輸出'],
     meterReadingNormal: { mode: 'DCV', value: '+5.05 V (5VSB) / +12.04 V', note: 'PSU 各電壓軌在 ±5% 規範內。' },
     meterReadingFaulty: { mode: 'DCV', value: '0.00 V (無輸出)', note: '電源供應器無待機與主輸出電壓！' },
@@ -331,17 +373,20 @@ const PC_PARTS: PartDefinition[] = [
     physicsPrinciple: '高速數位匯流排交換與時序控制', commonFaults: ['散熱貼片老化導致過熱當機'],
   },
   {
-    id: 'vrm_module', nameZh: 'VRM 電壓調節模組', nameEn: 'CPU VRM Power Stage', kind: 'ic', shape: 'vrm_array',
+    id: 'vrm_module', nameZh: 'VRM 多相降壓電壓調節模組', nameEn: 'CPU Multi-Phase Buck VRM Stage', kind: 'ic', shape: 'vrm_array',
+    oemPartNumber: '板載於 Dell P9XHK (0P9XHK) 主機板',
     color: '#475569', accentColor: '#f59e0b', position: [-0.52, 1.18, -0.4], size: [0.95, 0.22, 0.16], explodeOffset: [-0.2, 0.55, 0.5],
     requiredTool: 'hand', removable: false, blockedBy: ['side_panel_left'], installRequires: ['motherboard'],
-    material: '多相同步降壓控制器＋散熱片',
-    functionZh: '將 +12V 輸入精準降壓成 ~1.1V、上百安培的純淨直流電供應 CPU。',
+    material: '多相同步降壓控制器＋上下橋 MOSFET＋鐵粉芯電感',
+    functionZh: '將 +12V 輸入精準降壓成 0.8–1.35V、上百安培的純淨直流電供應 LGA1200 CPU。點擊「深入內部 3D」可逐件拆看 VRM 電路！',
     physicsPrinciple: '多相交錯同步 Buck 降壓轉換器（V_out = D · V_in）',
     relatedFormula: 'V_{out} = D \\cdot V_{in}',
+    relatedPartIds: ['cable_cpu_8pin', 'mb_capacitors', 'mb_inductors', 'mb_mosfets', 'cpu', 'motherboard'],
     commonFaults: ['超頻過載燒毀上橋 MOSFET 導致 12V 對地短路不開機'],
+    subAssembly: SUB_ASSEMBLIES_A.dell_7090_vrm,
     deepDive: [
-      { titleZh: '桌上型電腦', titleEn: 'Desktop PC', summary: '整機系統', principle: '直流配電網路' },
-      { titleZh: '主機板 VRM 模組', titleEn: 'VRM Buck Converter', summary: '多相同步降壓穩壓電路', principle: '透過高頻 PWM 控制導通週期將 12V 降至 1.1V', formula: 'V_{out} = D V_{in}' },
+      { titleZh: 'Dell OptiPlex 7090', titleEn: 'OptiPlex 7090 Tower', summary: '整機商用系統', principle: '直流配電網路' },
+      { titleZh: 'P9XHK VRM 模組', titleEn: 'VRM Buck Converter', summary: '多相同步降壓穩壓電路', principle: '透過高頻 PWM 控制導通週期將 12V 降至 1.1V', formula: 'V_{out} = D V_{in}' },
       { titleZh: '功率 MOSFET', titleEn: 'Power MOSFET', summary: '低導通電阻 R_DS(on) 半導體開關元件', principle: '閘極電場控制通道導通與截止，減少開關損耗' },
     ],
   },
@@ -379,15 +424,30 @@ const PC_PARTS: PartDefinition[] = [
     magnifierDetail: '黑色 QFN 封裝 IC，腳位分為 Gate (G)、Drain (D)、Source (S)。',
   },
   {
-    id: 'motherboard', nameZh: 'ATX 主機板 (Motherboard)', nameEn: 'ATX Motherboard PCB', kind: 'pcb', shape: 'motherboard_pcb',
+    id: 'mb_standoff_screws', nameZh: '主機板銅柱固定螺絲組 (M3×6)', nameEn: 'Motherboard Standoff Screws (×6)', kind: 'fastener', shape: 'screw_phillips',
+    oemPartNumber: 'Dell OptiPlex 7090 #6-32 / M3 System Board Screws',
+    color: '#cbd5e1', position: [0.55, 1.25, -0.45], rotation: [Math.PI / 2, 0, 0], size: [0.13, 0.13, 0.13], explodeOffset: [0.4, 0.5, 0.7],
+    requiredTool: 'phillips_screwdriver', removable: true,
+    blockedBy: ['side_panel_left', 'gpu', 'cpu_heatsink'], installRequires: ['motherboard'],
+    material: '鍍鋅鋼螺絲＋黃銅絕緣銅柱', locationInDevice: '分佈於 P9XHK 主機板外圍 6 處金屬接地鎖孔。',
+    functionZh: '將 P9XHK 主機板穩固鎖附於機殼銅柱並提供多點低阻抗 EMI 接地。',
+    physicsPrinciple: '法拉第等電位多點接地與均勻應力鎖固', relatedPartIds: ['motherboard', 'chassis'],
+    commonFaults: ['銅柱錯位壓傷背面銅箔造成短路'],
+  },
+  {
+    id: 'motherboard', nameZh: 'Dell P9XHK (Intel Q570) 主機板', nameEn: 'Dell P9XHK (0P9XHK) Intel Q570 System Board', kind: 'pcb', shape: 'motherboard_pcb',
+    oemPartNumber: 'Dell P9XHK / 0P9XHK / CN-0P9XHK',
     color: '#064e3b', accentColor: '#10b981', position: [-0.42, 0.25, -0.52], size: [2.2, 2.3, 0.08], explodeOffset: [-0.2, 0.1, 0.15],
     requiredTool: 'phillips_screwdriver', removable: true,
-    blockedBy: ['side_panel_left', 'gpu', 'ram_01', 'cpu_heatsink', 'cpu', 'm2_ssd', 'cmos_battery', 'cable_atx_24', 'cable_cpu_8pin', 'cable_sata_data'],
+    blockedBy: ['side_panel_left', 'mb_standoff_screws', 'gpu', 'ram_01', 'cpu_heatsink', 'cpu', 'm2_ssd', 'cmos_battery', 'cable_atx_24', 'cable_cpu_8pin', 'cable_sata_data', 'cable_front_io'],
     installRequires: ['chassis'],
-    material: '6–8 層 FR-4 玻纖基板＋蝕刻銅箔走線＋防焊綠漆',
-    functionZh: '串聯 CPU、RAM、GPU、儲存與電源的中樞電路板，提供高速資料匯流排與多層電源地平面。',
+    material: '6–8 層 FR-4 玻纖基板＋2oz 銅箔電源平面＋防焊綠漆',
+    dimensionsWeight: '約 244 × 244 mm（9.6" × 9.6" Dell Micro-ATX 商用佈局）',
+    functionZh: '串聯 LGA1200 CPU、4 槽 DDR4-3200、PCIe 4.0 x16、M.2 NVMe 與 Dell 供電線的中樞電路板。可點「深入內部 3D」檢視多相 VRM！',
     physicsPrinciple: '多層 PCB 傳輸線阻抗控制與電源完整性（PI）設計',
+    relatedPartIds: ['mb_standoff_screws', 'vrm_module', 'cpu_socket', 'ram_slot', 'pcie_slot', 'cable_atx_24', 'cable_front_io'],
     commonFaults: ['銅柱鎖錯位置導致背面銅箔短路不開機', '靜電擊穿 I/O 晶片'],
+    subAssembly: SUB_ASSEMBLIES_A.dell_7090_vrm,
   },
 ]
 
@@ -584,10 +644,17 @@ const PC_MISSIONS: MissionDefinition[] = [
 
 export const DESKTOP_PC_DEVICE: DeviceDefinition = {
   id: 'desktop_pc',
-  nameZh: '桌上型電腦（ATX 完整結構）',
-  nameEn: 'Desktop Personal Computer',
+  nameZh: DELL_7090_PROFILE.nameZh,
+  nameEn: DELL_7090_PROFILE.nameEn,
+  manufacturer: DELL_7090_PROFILE.manufacturer,
+  modelNumber: DELL_7090_PROFILE.modelNumber,
+  productRevision: DELL_7090_PROFILE.productRevision,
+  releaseYear: DELL_7090_PROFILE.releaseYear,
+  verificationStatus: DELL_7090_PROFILE.verificationStatus,
+  overallSpecs: DELL_7090_PROFILE.overallSpecs,
+  sources: DELL_7090_PROFILE.sources,
   category: 'computer',
-  description: '包含 30 個獨立可檢視／可拆解零件（機殼、側板、螺絲、主機板、CPU、散熱器、RAM 與卡榫、顯示卡、PSU、M.2/SATA SSD、HDD、CMOS、VRM、電容、電感、MOSFET 與全部供電／資料線），附 15 個實作關卡。',
+  description: DELL_7090_PROFILE.description,
   cameraPosition: [3.8, 1.8, 4.4],
   cameraTarget: [0, 0, 0],
   parts: PC_PARTS,

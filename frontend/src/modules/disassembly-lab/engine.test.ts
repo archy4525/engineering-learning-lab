@@ -33,7 +33,7 @@ function hasCycle(parts: { id: string; blockedBy: string[] }[]): boolean {
 
 describe('Disassembly Engine & All 18 Built-In 3D Appliances & 3C Devices', () => {
   it('contains 18 playable 3D devices, Desktop PC >= 30 parts & 15 levels, zero cycles, and 100% valid part references', () => {
-    expect(ALL_BUILTIN_DEVICES.length).toBe(18)
+    expect(ALL_BUILTIN_DEVICES.length).toBeGreaterThanOrEqual(21)
     expect(DESKTOP_PC_DEVICE.parts.length).toBeGreaterThanOrEqual(30)
     expect(DESKTOP_PC_DEVICE.missions.length).toBe(15)
 
@@ -44,6 +44,17 @@ describe('Disassembly Engine & All 18 Built-In 3D Appliances & 3C Devices', () =
       for (const p of dev.parts) {
         for (const dep of p.blockedBy) expect(ids.has(dep), `${dev.id}:${p.id} blockedBy ${dep}`).toBe(true)
         for (const req of p.installRequires ?? []) expect(ids.has(req), `${dev.id}:${p.id} installRequires ${req}`).toBe(true)
+        if (p.subAssembly) {
+          const sub = p.subAssembly
+          expect(sub.parts.length, `${dev.id}:${p.id} subAssembly empty`).toBeGreaterThan(0)
+          expect(hasCycle(sub.parts), `${dev.id}:${sub.id} cycle`).toBe(false)
+          const subIds = new Set(sub.parts.map((sp) => sp.id))
+          expect(subIds.size, `${dev.id}:${sub.id} duplicate id`).toBe(sub.parts.length)
+          for (const sp of sub.parts) {
+            for (const dep of sp.blockedBy) expect(subIds.has(dep), `${dev.id}:${sub.id}:${sp.id} blockedBy ${dep}`).toBe(true)
+            for (const req of sp.installRequires ?? []) expect(subIds.has(req), `${dev.id}:${sub.id}:${sp.id} installRequires ${req}`).toBe(true)
+          }
+        }
       }
       for (const m of dev.missions) {
         for (const c of m.success_conditions) {

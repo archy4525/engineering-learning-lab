@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Eye, EyeOff, Flashlight, Layers, Maximize2, Minimize2,
-  Power, Redo2, RotateCcw, Save, ShieldAlert, Sparkles, Star, Undo2, Wrench,
+  AlertTriangle, ArrowLeft, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, Crosshair, Eye, EyeOff, Flashlight,
+  Layers, Maximize2, Minimize2, Power, Redo2, RotateCcw, Save, Scissors, ShieldAlert, Sparkles, Star, Undo2, Wrench, ZoomIn,
 } from 'lucide-react'
 import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import KaTeXMath from '../../components/KaTeXMath'
 import { api } from '../../lib/api'
 import { DESKTOP_PC_DEVICE } from './devices/desktopPc'
@@ -12,7 +13,9 @@ import { ALL_BUILTIN_DEVICES, DEVICE_CATEGORY_GROUPS } from './devices'
 import {
   createInitialState, evaluateMission, getNextTeachingAction, markInspected, performInstallOrLock, performRemoveOrUnlock,
 } from './engine'
-import { TOOLS, type AssemblyState, type DeviceDefinition, type LabMode, type MissionDefinition, type QualityPreset, type ToolId } from './types'
+import { resolvePartKnowledge } from './partKnowledge'
+import { MEASURING_TOOLS, TOOLS, type AssemblyState, type DeviceDefinition, type LabMode, type MissionDefinition, type QualityPreset, type SubAssemblyDefinition, type ToolId } from './types'
+import { recordResidentialRepair } from './devices/residential/residentialMissions'
 
 // Strictly lazy-loaded 3D bundle: Three.js / R3F / Drei only load when entering this page!
 const Scene3D = lazy(() => import('./Scene3D'))
@@ -53,7 +56,8 @@ export default function DisassemblyLabPage() {
     return Array.from(byId.values())
   }, [customDevQ.data])
 
-  const [deviceId, setDeviceId] = useState<string>('desktop_pc')
+  const [searchParams] = useSearchParams()
+  const [deviceId, setDeviceId] = useState<string>(() => searchParams.get('device') ?? 'desktop_pc')
   const device = allDevices.find((d) => d.id === deviceId) ?? DESKTOP_PC_DEVICE
 
   // Merge built-in missions + AI/custom missions for current device
@@ -64,7 +68,12 @@ export default function DisassemblyLabPage() {
     return [...device.missions, ...extra]
   }, [device, missionsQ.data])
 
-  const [missionId, setMissionId] = useState<string>('PC-02')
+  const [missionId, setMissionId] = useState<string>(() => {
+    const fromUrl = searchParams.get('mission')
+    if (fromUrl) return fromUrl
+    const linked = searchParams.get('device')
+    return linked ? (ALL_BUILTIN_DEVICES.find((d) => d.id === linked)?.missions[0]?.mission_id ?? 'free') : 'PC-02'
+  })
   const activeMission = deviceMissions.find((m) => m.mission_id === missionId) ?? null
 
   const [mode, setMode] = useState<LabMode>('teach')
@@ -74,6 +83,13 @@ export default function DisassemblyLabPage() {
   const [isolatedId, setIsolatedId] = useState<string | null>(null)
   const [shellTransparent, setShellTransparent] = useState(false)
   const [hideShell, setHideShell] = useState(false)
+  const [sectionCutEnabled, setSectionCutEnabled] = useState(false)
+  const [sectionCutPos, setSectionCutPos] = useState(0.15)
+  const [focusVersion, setFocusVersion] = useState(0)
+  const [showSourcesModal, setShowSourcesModal] = useState(false)
+  const [showFullKnowledge, setShowFullKnowledge] = useState(true)
+  const [subStack, setSubStack] = useState<{ parentPartId: string; sub: SubAssemblyDefinition }[]>([])
+  const [subStates, setSubStates] = useState<Record<string, AssemblyState>>({})
   const [powerOn, setPowerOn] = useState(false)
   const [leftOpen, setLeftOpen] = useState(true)
   const [rightOpen, setRightOpen] = useState(true)
@@ -148,7 +164,62 @@ export default function DisassemblyLabPage() {
     },
   })
 
+  const currentSubEntry = subStack.length > 0 ? subStack[subStack.length - 1] : null
+  const activeViewDevice: DeviceDefinition = useMemo(() => {
+    if (!currentSubEntry) return device
+    return {
+      ...device,
+      id: `${device.id}__${currentSubEntry.sub.id}`,
+      nameZh: currentSubEntry.sub.titleZh,
+      nameEn: currentSubEntry.sub.titleEn,
+      description: currentSubEntry.sub.description,
+      cameraPosition: currentSubEntry.sub.cameraPosition,
+      cameraTarget: currentSubEntry.sub.cameraTarget ?? [0, 0, 0],
+      parts: currentSubEntry.sub.parts,
+      missions: [],
+    }
+  }, [device, currentSubEntry])
+
+  const activeViewState: AssemblyState = currentSubEntry
+    ? (subStates[currentSubEntry.sub.id] ?? createInitialState(activeViewDevice))
+    : state
+
+  const setActiveViewState = (updater: AssemblyState | ((prev: AssemblyState) => AssemblyState)) => {
+    if (!currentSubEntry) {
+      setState(updater)
+      return
+    }
+    const subId = currentSubEntry.sub.id
+    setSubStates((prev) => {
+      const cur = prev[subId] ?? createInitialState(activeViewDevice)
+      const next = typeof updater === 'function' ? updater(cur) : updater
+      return { ...prev, [subId]: next }
+    })
+  }
+
+  const enterSubAssembly = (parentPartId: string, sub: SubAssemblyDefinition) => {
+    setSubStates((prev) => {
+      if (prev[sub.id]) return prev
+      const virtualDev: DeviceDefinition = { ...device, id: `${device.id}__${sub.id}`, parts: sub.parts, missions: [] }
+      return { ...prev, [sub.id]: createInitialState(virtualDev) }
+    })
+    setSubStack((s) => [...s, { parentPartId, sub }])
+    setSelectedId(null)
+    setIsolatedId(null)
+    setFeedback({ kind: 'info', text: `已深入 3D 內部子總成：${sub.titleZh}（可自由檢視、爆炸與拆解，隨時點上方麵包屑返回整機）。` })
+  }
+
+  const exitToDepth = (depth: number) => {
+    setSubStack((s) => s.slice(0, depth))
+    setSelectedId(null)
+    setIsolatedId(null)
+  }
+
   const commitState = (next: AssemblyState) => {
+    if (currentSubEntry) {
+      setActiveViewState(next)
+      return
+    }
     setUndoStack((s) => [...s.slice(-30), state])
     setRedoStack([])
     setState(next)
@@ -173,38 +244,46 @@ export default function DisassemblyLabPage() {
     setSelectedId(partId)
     setDeepDiveIdx(0)
     if (!partId) return
-    const p = device.parts.find((x) => x.id === partId)
+    const p = activeViewDevice.parts.find((x) => x.id === partId)
     if (!p) return
-    const next = markInspected(state, partId, p.nameZh, activeTool)
-    if (next !== state) setState(next)
+    const next = markInspected(activeViewState, partId, p.nameZh, activeTool)
+    if (next !== activeViewState) setActiveViewState(next)
 
-    if (activeTool === 'multimeter' || activeTool === 'thermometer') {
-      const st = state.parts[partId]
+    const toolLabel = TOOLS.find((t) => t.id === activeTool)?.nameZh ?? '儀器'
+    if (MEASURING_TOOLS.includes(activeTool)) {
+      const st = activeViewState.parts[partId]
       const rd = st?.faulty ? p.meterReadingFaulty : p.meterReadingNormal
       if (rd) {
-        setFeedback({ kind: st?.faulty ? 'err' : 'ok', text: `【儀器量測】${p.nameZh}（${rd.mode}）：${rd.value} — ${rd.note}` })
+        setFeedback({ kind: st?.faulty ? 'err' : 'ok', text: `【${toolLabel}量測】${p.nameZh}（${rd.mode}）：${rd.value} — ${rd.note}` })
       } else {
-        setFeedback({ kind: 'info', text: `【儀器檢測】${p.nameZh} 表面外觀與基準電氣狀態正常。` })
+        setFeedback({ kind: 'info', text: `【${toolLabel}檢測】${p.nameZh} 讀數在正常範圍內。` })
       }
     } else if (activeTool === 'magnifier') {
       setFeedback({ kind: 'info', text: `【放大鏡細節】${p.nameZh}：${p.magnifierDetail ?? p.material}` })
+    } else if (activeTool === 'endoscope') {
+      const st = activeViewState.parts[partId]
+      const view = st?.faulty ? `發現異常：${p.commonFaults[0] ?? '內部有沉積'}` : `內部狀態良好。${p.internalStructure ?? ''}`
+      setFeedback({ kind: st?.faulty ? 'err' : 'info', text: `【管路內視鏡】${p.nameZh}：${view}` })
+    } else if (activeTool === 'caliper' || activeTool === 'spirit_level') {
+      const spec = p.dimensionsWeight ?? p.mechanicalSpecs ?? p.material
+      setFeedback({ kind: 'info', text: `【${toolLabel}】${p.nameZh}：${spec}` })
     }
   }
 
   const handleRemoveSelected = (partId: string) => {
     if (powerOn) {
       setFeedback({ kind: 'err', text: '安全警告！請先點上方「關閉電源」斷電後再進行拆卸操作！' })
-      setState((s) => ({ ...s, errorsCount: s.errorsCount + 1 }))
+      setActiveViewState((s) => ({ ...s, errorsCount: s.errorsCount + 1 }))
       return
     }
-    const { next, check } = performRemoveOrUnlock(device, state, partId, activeTool)
+    const { next, check } = performRemoveOrUnlock(activeViewDevice, activeViewState, partId, activeTool)
     if (!check.ok) {
-      setState(next)
+      setActiveViewState(next)
       setFeedback({ kind: 'err', text: check.reason ?? '無法拆卸此零件' })
       return
     }
     commitState(next)
-    const p = device.parts.find((x) => x.id === partId)!
+    const p = activeViewDevice.parts.find((x) => x.id === partId)!
     setFeedback({ kind: 'ok', text: p.isLatch ? `已解除「${p.nameZh}」卡榫！` : `已拆卸「${p.nameZh}」並放入下方零件盤。` })
   }
 
@@ -213,29 +292,44 @@ export default function DisassemblyLabPage() {
       setFeedback({ kind: 'err', text: '安全警告！安裝零件前請先關閉電源！' })
       return
     }
-    const { next, check } = performInstallOrLock(device, state, partId, activeTool, asReplacement)
+    const { next, check } = performInstallOrLock(activeViewDevice, activeViewState, partId, activeTool, asReplacement)
     if (!check.ok) {
-      setState(next)
+      setActiveViewState(next)
       setFeedback({ kind: 'err', text: check.reason ?? '無法安裝此零件' })
       return
     }
     commitState(next)
-    const p = device.parts.find((x) => x.id === partId)!
+    const p = activeViewDevice.parts.find((x) => x.id === partId)!
     setFeedback({ kind: 'ok', text: p.isLatch ? `已鎖緊「${p.nameZh}」卡榫！` : asReplacement ? `已更換全新「${p.nameZh}」並裝回原位！` : `已將「${p.nameZh}」裝回原位！` })
   }
 
-  const selectedPart = device.parts.find((p) => p.id === selectedId) ?? null
-  const selectedSt = selectedId ? state.parts[selectedId] : null
-  const missionEval = activeMission ? evaluateMission(device, state, activeMission) : null
-  const nextAction = activeMission && mode === 'teach' ? getNextTeachingAction(device, state, activeMission) : null
+  const selectedPart = activeViewDevice.parts.find((p) => p.id === selectedId) ?? null
+  const selectedSt = selectedId ? activeViewState.parts[selectedId] : null
+  const resolvedKnowledge = useMemo(
+    () => (selectedPart ? resolvePartKnowledge(selectedPart, activeViewDevice.parts, device) : null),
+    [selectedPart, activeViewDevice.parts, device],
+  )
+  const relatedPartIds = useMemo(
+    () => (resolvedKnowledge ? resolvedKnowledge.f18_relatedParts.map((r) => r.id) : []),
+    [resolvedKnowledge],
+  )
+  const missionEval = !currentSubEntry && activeMission ? evaluateMission(device, state, activeMission) : null
+  const nextAction = !currentSubEntry && activeMission && mode === 'teach' ? getNextTeachingAction(device, state, activeMission) : null
   const guidedPartId = nextAction?.partId ?? null
   const completedMap = missionsQ.data?.completed ?? {}
+
+  useEffect(() => {
+    if (missionEval?.passed && activeMission) recordResidentialRepair(device.id, activeMission.mission_id)
+  }, [missionEval?.passed, activeMission, device.id])
 
   const switchDevice = (newId: string) => {
     setDeviceId(newId)
     const dev = allDevices.find((d) => d.id === newId)
     setMissionId(dev?.missions[0]?.mission_id ?? 'free')
     setSelectedId(null)
+    setSubStack([])
+    setSubStates({})
+    setSectionCutEnabled(false)
   }
 
   return (
@@ -259,9 +353,19 @@ export default function DisassemblyLabPage() {
             </optgroup>
           )}
         </select>
-        <span className="badge bg-amber-500/15 text-amber-300 text-[10px]" title="目前無真實電器拆解教材，採通用工程原理原創簡化 3D 模型；支援未來匯入真實教材與 GLB 模型">
-          {allDevices.length} 台教育示意模型（按需載入）
-        </span>
+        {device.verificationStatus === 'verified_real_model' ? (
+          <button
+            onClick={() => setShowSourcesModal(true)}
+            className="badge flex items-center gap-1 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 text-[10px]"
+            title="檢視原廠規格與公開技術來源"
+          >
+            <BookOpen size={11} />真實型號：{device.modelNumber ?? device.nameEn}
+          </button>
+        ) : (
+          <span className="badge bg-amber-500/15 text-amber-300 text-[10px]" title="尚未完成真實型號升級之教育示意模型">
+            教育示意模型（升級中）
+          </span>
+        )}
 
         <select className="max-w-xs rounded-lg border border-ink-700 bg-ink-950 px-2 py-1" value={missionId} onChange={(e) => setMissionId(e.target.value)} aria-label="選擇關卡">
           <option value="free">自由探索模式（無限制拆裝）</option>
@@ -282,7 +386,7 @@ export default function DisassemblyLabPage() {
 
         <label className="flex items-center gap-1.5 text-ink-300">
           <Layers size={13} className="text-brand-400" />爆炸圖
-          <input type="range" min={0} max={100} value={Math.round(state.explodedRatio * 100)} onChange={(e) => setState((s) => ({ ...s, explodedRatio: Number(e.target.value) / 100 }))} className="w-20 accent-brand-500" />
+          <input type="range" min={0} max={100} value={Math.round(activeViewState.explodedRatio * 100)} onChange={(e) => setActiveViewState((s) => ({ ...s, explodedRatio: Number(e.target.value) / 100 }))} className="w-20 accent-brand-500" />
         </label>
 
         <button className={`btn-ghost px-2 py-1 ${shellTransparent ? 'text-brand-300' : ''}`} onClick={() => setShellTransparent(!shellTransparent)} title="外殼透明化">
@@ -291,6 +395,12 @@ export default function DisassemblyLabPage() {
         <button className={`btn-ghost px-2 py-1 ${hideShell ? 'text-amber-300' : ''}`} onClick={() => setHideShell(!hideShell)}>
           {hideShell ? '顯示外殼' : '隱藏外殼'}
         </button>
+        <button className={`btn-ghost px-2 py-1 ${sectionCutEnabled ? 'text-sky-300 bg-sky-500/15' : ''}`} onClick={() => setSectionCutEnabled(!sectionCutEnabled)} title="3D 剖面觀察">
+          <Scissors size={13} />剖面
+        </button>
+        {sectionCutEnabled && (
+          <input type="range" min={-150} max={150} value={Math.round(sectionCutPos * 100)} onChange={(e) => setSectionCutPos(Number(e.target.value) / 100)} className="w-16 accent-sky-400" title="剖面深度" />
+        )}
         <button className={`btn-ghost px-2 py-1 ${powerOn ? 'bg-emerald-500/20 text-emerald-300' : ''}`} onClick={() => setPowerOn(!powerOn)}>
           <Power size={13} />{powerOn ? '通電測試中' : '已斷電'}
         </button>
@@ -305,6 +415,24 @@ export default function DisassemblyLabPage() {
           {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
         </button>
       </div>
+
+      {/* Sub-Assembly 3D Breadcrumb Bar */}
+      {subStack.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-200">
+          <button onClick={() => exitToDepth(subStack.length - 1)} className="flex items-center gap-1 rounded bg-sky-500/25 px-2 py-0.5 font-semibold text-sky-100 hover:bg-sky-500/40">
+            <ArrowLeft size={12} />返回上一層
+          </button>
+          <button onClick={() => exitToDepth(0)} className="hover:underline">{device.nameZh}</button>
+          {subStack.map((entry, idx) => (
+            <span key={entry.sub.id} className="flex items-center gap-1">
+              <span className="text-sky-400">›</span>
+              <button onClick={() => exitToDepth(idx + 1)} className={idx === subStack.length - 1 ? 'font-bold text-white' : 'hover:underline'}>
+                {entry.sub.titleZh}
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* Teaching Guide + Actionable Next-Step Bar */}
       {(nextAction || feedback) && (
@@ -383,20 +511,21 @@ export default function DisassemblyLabPage() {
             </div>
 
             <div className="border-t border-ink-800 pt-2">
-              <div className="label mb-1.5">設備結構樹（{device.parts.length} 件）</div>
+              <div className="label mb-1.5">{currentSubEntry ? '子總成結構樹' : '設備結構樹'}（{activeViewDevice.parts.length} 件）</div>
               <div className="space-y-1">
-                {device.parts.map((p) => {
-                  const st = state.parts[p.id]
+                {activeViewDevice.parts.map((p) => {
+                  const st = activeViewState.parts[p.id]
                   return (
                     <button
                       key={p.id}
                       onClick={() => handleSelectPart(p.id)}
                       className={`flex w-full items-center justify-between gap-1 rounded px-2 py-1 text-left text-[11px] ${
-                        selectedId === p.id ? 'bg-brand-500/20 text-brand-200' : 'text-ink-300 hover:bg-ink-800'
+                        selectedId === p.id ? 'bg-brand-500/20 text-brand-200' : relatedPartIds.includes(p.id) ? 'bg-emerald-500/10 text-emerald-200' : 'text-ink-300 hover:bg-ink-800'
                       }`}
                     >
                       <span className="flex items-center gap-1 truncate">
                         {guidedPartId === p.id && <span className="rounded bg-amber-500/25 px-1 text-[9px] font-bold text-amber-300">下一步</span>}
+                        {p.subAssembly && <span className="rounded bg-sky-500/25 px-1 text-[9px] font-bold text-sky-300">3D內部</span>}
                         <span className="truncate">{p.nameZh}</span>
                       </span>
                       <span className="shrink-0 font-mono text-[10px]">
@@ -424,21 +553,24 @@ export default function DisassemblyLabPage() {
           <SceneErrorBoundary>
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-brand-300">正在按需載入 3D 工程引擎（Three.js）…</div>}>
               <Scene3D
-                key={device.id}
-                device={device}
-                state={state}
+                key={activeViewDevice.id}
+                device={activeViewDevice}
+                state={activeViewState}
                 selectedId={selectedId}
                 guidedPartId={guidedPartId}
+                relatedPartIds={relatedPartIds}
                 isolatedId={isolatedId}
                 shellTransparent={shellTransparent}
                 hideShell={hideShell}
+                sectionCut={sectionCutEnabled ? sectionCutPos : null}
+                focusVersion={focusVersion}
                 powerOn={powerOn}
                 flashlightOn={activeTool === 'flashlight'}
                 quality={quality}
                 onSelectPart={handleSelectPart}
                 onDoubleClickPart={(pid) => {
-                  const st = state.parts[pid]
-                  const p = device.parts.find((x) => x.id === pid)
+                  const st = activeViewState.parts[pid]
+                  const p = activeViewDevice.parts.find((x) => x.id === pid)
                   if (p?.isLatch && st?.unlocked) handleInstallPart(pid)
                   else handleRemoveSelected(pid)
                 }}
@@ -498,24 +630,82 @@ export default function DisassemblyLabPage() {
                   <button className="btn-ghost px-2 py-1 text-xs" onClick={() => setIsolatedId(isolatedId === selectedPart.id ? null : selectedPart.id)}>
                     {isolatedId === selectedPart.id ? '顯示全機' : '單獨顯示'}
                   </button>
+                  <button className="btn-ghost flex items-center gap-1 px-2 py-1 text-xs" onClick={() => setFocusVersion((v) => v + 1)} title="鏡頭平滑聚焦此零件">
+                    <Crosshair size={12} />聚焦
+                  </button>
+                  {selectedPart.subAssembly && (
+                    <button
+                      className="flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-500"
+                      onClick={() => enterSubAssembly(selectedPart.id, selectedPart.subAssembly!)}
+                    >
+                      <ZoomIn size={12} />深入內部 3D（{selectedPart.subAssembly.parts.length} 件）
+                    </button>
+                  )}
                 </div>
 
-                <div className="space-y-1 text-[11px] leading-relaxed text-ink-300">
-                  <div><span className="text-ink-500">所需工具：</span>{TOOLS.find((t) => t.id === selectedPart.requiredTool)?.nameZh}</div>
-                  <div><span className="text-ink-500">材質：</span>{selectedPart.material}</div>
-                  <div><span className="text-ink-500">功能：</span>{selectedPart.functionZh}</div>
-                  <div><span className="text-ink-500">物理原理：</span>{selectedPart.physicsPrinciple}</div>
-                  {selectedPart.electricalParams && <div><span className="text-ink-500">電氣參數：</span><span className="font-mono text-brand-300">{selectedPart.electricalParams}</span></div>}
-                  {selectedPart.relatedFormula && (
-                    <div className="rounded bg-ink-900 p-1.5"><KaTeXMath latex={selectedPart.relatedFormula} className="text-brand-300" /></div>
-                  )}
-                  {selectedPart.blockedBy.length > 0 && (
-                    <div className="text-amber-300/90">
-                      拆卸前置：{selectedPart.blockedBy.map((id) => device.parts.find((x) => x.id === id)?.nameZh ?? id).join('、')}
-                    </div>
-                  )}
-                  <div><span className="text-ink-500">常見故障：</span>{selectedPart.commonFaults.join('；')}</div>
-                </div>
+                {resolvedKnowledge && (
+                  <div className="space-y-1.5 text-[11px] leading-relaxed text-ink-300">
+                    <div><span className="text-ink-500">所需工具：</span>{TOOLS.find((t) => t.id === selectedPart.requiredTool)?.nameZh}</div>
+                    <div><span className="text-ink-500">原廠料號：</span><span className="font-mono text-amber-200">{resolvedKnowledge.f04_oemPartNumber}</span></div>
+                    <div><span className="text-ink-500">安裝位置：</span>{resolvedKnowledge.f06_locationInDevice}</div>
+                    <div><span className="text-ink-500">功能：</span>{resolvedKnowledge.f07_mainFunction}</div>
+                    <div><span className="text-ink-500">材質：</span>{resolvedKnowledge.f08_material}</div>
+                    <div><span className="text-ink-500">物理原理：</span>{resolvedKnowledge.f15_workingPrinciple}</div>
+                    {selectedPart.electricalParams && <div><span className="text-ink-500">電氣參數：</span><span className="font-mono text-brand-300">{selectedPart.electricalParams}</span></div>}
+                    {selectedPart.relatedFormula && (
+                      <div className="rounded bg-ink-900 p-1.5"><KaTeXMath latex={selectedPart.relatedFormula} className="text-brand-300" /></div>
+                    )}
+                    {selectedPart.blockedBy.length > 0 && (
+                      <div className="text-amber-300/90">
+                        拆卸前置：{selectedPart.blockedBy.map((id) => activeViewDevice.parts.find((x) => x.id === id)?.nameZh ?? id).join('、')}
+                      </div>
+                    )}
+                    {resolvedKnowledge.f18_relatedParts.length > 0 && (
+                      <div className="space-y-1 pt-0.5">
+                        <div className="text-ink-500">關聯零件（點擊跳轉並於 3D 高亮）：</div>
+                        <div className="flex flex-wrap gap-1">
+                          {resolvedKnowledge.f18_relatedParts.map((rp) => (
+                            <button
+                              key={rp.id}
+                              onClick={() => handleSelectPart(rp.id)}
+                              title={rp.relation}
+                              className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-500/25"
+                            >
+                              {rp.nameZh}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <button
+                      onClick={() => setShowFullKnowledge((v) => !v)}
+                      className="text-[10px] font-semibold text-brand-400 hover:underline"
+                    >
+                      {showFullKnowledge ? '▾ 收合完整 24 欄工程知識卡' : '▸ 展開完整 24 欄工程知識卡'}
+                    </button>
+
+                    {showFullKnowledge && (
+                      <div className="space-y-1 rounded-lg border border-ink-800 bg-ink-900/80 p-2 text-[10.5px]">
+                        <div><span className="text-ink-500">俗稱：</span>{resolvedKnowledge.f03_commonAliasesZh}</div>
+                        <div><span className="text-ink-500">外觀特徵：</span>{resolvedKnowledge.f05_appearance}</div>
+                        <div><span className="text-ink-500">選材理由：</span>{resolvedKnowledge.f09_materialReason}</div>
+                        <div><span className="text-ink-500">製造方式：</span>{resolvedKnowledge.f10_manufacturingMethod}</div>
+                        <div><span className="text-ink-500">內部構造：</span>{resolvedKnowledge.f11_internalStructure}</div>
+                        <div><span className="text-ink-500">機械規格：</span>{resolvedKnowledge.f13_mechanicalSpecs}</div>
+                        <div><span className="text-ink-500">尺寸重量：</span>{resolvedKnowledge.f14_dimensionsWeight}</div>
+                        <div><span className="text-ink-500">輸入輸出：</span>{resolvedKnowledge.f16_ioSpec}</div>
+                        <div><span className="text-ink-500">能量轉換：</span>{resolvedKnowledge.f17_energyConversion}</div>
+                        <div><span className="text-ink-500">正常狀態：</span>{resolvedKnowledge.f19_normalOperatingState}</div>
+                        <div><span className="text-ink-500">常見故障：</span>{resolvedKnowledge.f20_commonFaults.join('；')}</div>
+                        <div><span className="text-ink-500">故障現象：</span>{resolvedKnowledge.f21_faultSymptoms.join('；')}</div>
+                        <div><span className="text-ink-500">檢測方式：</span>{resolvedKnowledge.f22_testMethod}</div>
+                        <div><span className="text-ink-500">維修建議：</span>{resolvedKnowledge.f23_repairNotes}</div>
+                        <div className="text-amber-300/90"><span className="text-amber-400">安全注意：</span>{resolvedKnowledge.f24_safetyNotes}</div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Multi-level Deep Dive Breadcrumb (Section 16) */}
                 {selectedPart.deepDive && selectedPart.deepDive.length > 0 && (
@@ -583,13 +773,13 @@ export default function DisassemblyLabPage() {
       {/* Bottom Bar: Parts Tray (零件盤) + Undo / Redo / Save / Complete */}
       <div className="flex flex-wrap items-center gap-2 border-t border-ink-800 bg-ink-900 px-3 py-2 text-xs">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-          <span className="shrink-0 font-semibold text-ink-400">零件盤 ({state.trayOrder.length})：</span>
-          {state.trayOrder.length === 0 ? (
+          <span className="shrink-0 font-semibold text-ink-400">零件盤 ({activeViewState.trayOrder.length})：</span>
+          {activeViewState.trayOrder.length === 0 ? (
             <span className="text-ink-500">尚未拆下零件</span>
           ) : (
-            state.trayOrder.map((pid) => {
-              const p = device.parts.find((x) => x.id === pid)
-              const st = state.parts[pid]
+            activeViewState.trayOrder.map((pid) => {
+              const p = activeViewDevice.parts.find((x) => x.id === pid)
+              const st = activeViewState.parts[pid]
               if (!p) return null
               return (
                 <div key={pid} className="flex shrink-0 items-center gap-1 rounded-lg border border-ink-700 bg-ink-950 px-2 py-1">
@@ -605,15 +795,25 @@ export default function DisassemblyLabPage() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <button className="btn-ghost px-2 py-1" onClick={handleUndo} disabled={undoStack.length === 0} title="復原 (Undo)"><Undo2 size={14} /></button>
-          <button className="btn-ghost px-2 py-1" onClick={handleRedo} disabled={redoStack.length === 0} title="重做 (Redo)"><Redo2 size={14} /></button>
-          <button className="btn-ghost px-2 py-1" onClick={() => { setState(createInitialState(device, activeMission)); setUndoStack([]); setRedoStack([]); setFeedback({ kind: 'info', text: '已重置為關卡初始狀態。' }) }}>
+          <button className="btn-ghost px-2 py-1" onClick={handleUndo} disabled={!!currentSubEntry || undoStack.length === 0} title="復原 (Undo)"><Undo2 size={14} /></button>
+          <button className="btn-ghost px-2 py-1" onClick={handleRedo} disabled={!!currentSubEntry || redoStack.length === 0} title="重做 (Redo)"><Redo2 size={14} /></button>
+          <button className="btn-ghost px-2 py-1" onClick={() => {
+            if (currentSubEntry) {
+              setActiveViewState(createInitialState(activeViewDevice))
+              setFeedback({ kind: 'info', text: '已重置子總成 3D 拆解狀態。' })
+            } else {
+              setState(createInitialState(device, activeMission))
+              setUndoStack([])
+              setRedoStack([])
+              setFeedback({ kind: 'info', text: '已重置為關卡初始狀態。' })
+            }
+          }}>
             <RotateCcw size={13} />重來
           </button>
           <button className="btn-ghost px-2 py-1" onClick={() => saveStateMut.mutate(state)} disabled={saveStateMut.isPending}>
             <Save size={13} />儲存進度
           </button>
-          {activeMission && (
+          {activeMission && !currentSubEntry && (
             <button
               className={missionEval?.passed ? 'btn-primary px-3 py-1' : 'btn-ghost px-3 py-1 opacity-60'}
               onClick={() => {
@@ -629,6 +829,42 @@ export default function DisassemblyLabPage() {
           )}
         </div>
       </div>
+
+      {/* Real-Model Technical Sources & Specs Modal */}
+      {showSourcesModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setShowSourcesModal(false)}>
+          <div className="scroll-thin max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-ink-700 bg-ink-900 p-4 text-xs text-ink-200 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-3 flex items-center justify-between border-b border-ink-800 pb-2">
+              <div>
+                <div className="text-sm font-bold text-emerald-300">{device.nameZh}</div>
+                <div className="text-[11px] text-ink-400">{device.manufacturer} · {device.modelNumber} · {device.productRevision} ({device.releaseYear})</div>
+              </div>
+              <button className="btn-ghost px-2 py-1" onClick={() => setShowSourcesModal(false)}>✕</button>
+            </div>
+            {device.overallSpecs && (
+              <div className="mb-3 space-y-1 rounded-xl border border-ink-800 bg-ink-950/70 p-3 text-[11px]">
+                <div className="font-semibold text-brand-300">整機原廠規格摘要</div>
+                {device.overallSpecs.powerRating && <div><span className="text-ink-500">額定電力：</span>{device.overallSpecs.powerRating}</div>}
+                {device.overallSpecs.dimensions && <div><span className="text-ink-500">外觀尺寸：</span>{device.overallSpecs.dimensions}</div>}
+                {device.overallSpecs.weight && <div><span className="text-ink-500">整機重量：</span>{device.overallSpecs.weight}</div>}
+                {device.overallSpecs.operatingParams && <div><span className="text-ink-500">關鍵參數：</span>{device.overallSpecs.operatingParams}</div>}
+                {device.overallSpecs.keyArchitecture && <div><span className="text-ink-500">內部架構：</span>{device.overallSpecs.keyArchitecture}</div>}
+              </div>
+            )}
+            <div className="space-y-2">
+              <div className="font-semibold text-brand-300">公開技術文件與拆解來源（共 {device.sources?.length ?? 0} 筆）</div>
+              {(device.sources ?? []).map((src, i) => (
+                <div key={i} className="space-y-0.5 rounded-xl border border-ink-800 bg-ink-950/60 p-2.5 text-[11px]">
+                  <a href={src.sourceUrl} target="_blank" rel="noreferrer" className="font-semibold text-sky-300 hover:underline">{src.sourceTitle}</a>
+                  <div className="text-ink-400">{src.manufacturer} · {src.modelNumber} · {src.documentType} ({src.pageNumber})</div>
+                  <div className="text-ink-500">版本：{src.productRevision} · 檢索日期：{src.accessDate} · 驗證：{src.verificationStatus}</div>
+                  <div className="text-ink-500">授權說明：{src.licenseInformation}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

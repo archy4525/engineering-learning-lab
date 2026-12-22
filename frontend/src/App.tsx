@@ -1,5 +1,5 @@
 import {
-  Activity, BarChart3, BookMarked, BookOpen, Box, Brain, CircuitBoard, Coins, Cpu, FileText, FolderKanban, Gamepad2, Gauge, Home, Import,
+  Activity, BarChart3, BookMarked, BookOpen, Box, Brain, Building2, CircuitBoard, Coins, Cpu, FileText, FolderKanban, Gamepad2, Gauge, Home, Import,
   Menu, Moon, Network, NotebookPen, PanelLeftClose, PanelLeftOpen, Repeat, Settings, SlidersHorizontal, Sparkles, Stethoscope, Sun, Trophy, Wrench, X,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
@@ -29,6 +29,7 @@ import ImportPage from './pages/video/ImportPage'
 import ProcessingPage from './pages/video/ProcessingPage'
 import TranscriptsPage from './pages/video/TranscriptsPage'
 import DisassemblyLabPage from './modules/disassembly-lab/DisassemblyLabPage'
+import ResidentialHousePage from './modules/residential-house/ResidentialHousePage'
 import InstrumentLabPage from './modules/instrument-lab/InstrumentLabPage'
 import FaultDiagnosisPage from './modules/diagnosis-lab/FaultDiagnosisPage'
 import WorkingPrinciplePage from './modules/principle-lab/WorkingPrinciplePage'
@@ -42,6 +43,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { to: '/', label: '首頁', icon: <Home size={16} /> },
     { to: '/circuit-lab/levels', label: '互動電路實驗室', icon: <CircuitBoard size={16} /> },
     { to: '/disassembly-lab', label: '3D 虛擬拆解', icon: <Box size={16} /> },
+    { to: '/residential-house', label: '住宅水電透天厝', icon: <Building2 size={16} /> },
     { to: '/instrument-lab', label: '虛擬儀器', icon: <Gauge size={16} /> },
     { to: '/diagnosis-lab', label: '故障診斷', icon: <Stethoscope size={16} /> },
     { to: '/principle-lab', label: '運作原理', icon: <Cpu size={16} /> },
@@ -117,7 +119,7 @@ export default function App() {
   const [sidebarHidden, setSidebarHidden] = useState(() => localStorage.getItem('eng-lab-sidebar') === 'hidden')
   const [light, setLight] = useState(() => localStorage.getItem('eng-lab-theme') === 'light')
   const loc = useLocation()
-  const fullBleed = /^\/(disassembly-lab|circuit-lab\/(free|levels\/)|figures\/|materials\/\d+\/(read|chapters))/.test(loc.pathname)
+  const fullBleed = /^\/(disassembly-lab|residential-house|circuit-lab\/(free|levels\/)|figures\/|materials\/\d+\/(read|chapters))/.test(loc.pathname)
 
   useEffect(() => {
     document.documentElement.classList.toggle('light', light)
@@ -182,6 +184,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/disassembly-lab" element={<DisassemblyLabPage />} />
+            <Route path="/residential-house" element={<ResidentialHousePage />} />
             <Route path="/instrument-lab" element={<InstrumentLabPage />} />
             <Route path="/diagnosis-lab" element={<FaultDiagnosisPage />} />
             <Route path="/principle-lab" element={<WorkingPrinciplePage />} />

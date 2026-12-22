@@ -1,4 +1,4 @@
-import { TOOLS, type AssemblyState, type DeviceDefinition, type MissionDefinition, type PartDefinition, type PartRuntimeState, type ToolId } from './types'
+import { MEASURING_TOOLS, TOOLS, toolSatisfies, type AssemblyState, type DeviceDefinition, type MissionDefinition, type PartDefinition, type PartRuntimeState, type ToolId } from './types'
 
 export interface ActionCheck {
   ok: boolean
@@ -72,7 +72,7 @@ export function canRemoveOrUnlock(
   }
 
   // Check tool match
-  if (p.requiredTool !== activeTool) {
+  if (!toolSatisfies(p.requiredTool, activeTool)) {
     return {
       ok: false,
       expectedTool: p.requiredTool,
@@ -129,7 +129,7 @@ export function canInstallOrLock(
     }
   }
 
-  if (p.requiredTool !== activeTool) {
+  if (!toolSatisfies(p.requiredTool, activeTool)) {
     return {
       ok: false,
       expectedTool: p.requiredTool,
@@ -215,7 +215,7 @@ export function performInstallOrLock(
 export function markInspected(state: AssemblyState, partId: string, partName: string, tool: ToolId): AssemblyState {
   const cur = state.parts[partId]
   if (!cur) return state
-  const isMeasure = tool === 'multimeter' || tool === 'thermometer'
+  const isMeasure = MEASURING_TOOLS.includes(tool)
   if (cur.inspected && (!isMeasure || cur.measured)) return state
   return {
     ...state,
@@ -300,11 +300,12 @@ export function getNextTeachingAction(device: DeviceDefinition, state: AssemblyS
     if (cond.type === 'part_measured' && !state.parts[cond.part_id]?.measured) {
       const p = device.parts.find((x) => x.id === cond.part_id)
       if (p) {
+        const meter = p.measureTool ?? device.defaultMeasureTool ?? 'multimeter'
         return {
-          text: `請切換「數位三用電表」再點擊「${p.nameZh}」進行量測`,
+          text: `請切換「${toolName(meter)}」再點擊「${p.nameZh}」進行量測`,
           partId: p.id,
           partName: p.nameZh,
-          requiredTool: 'multimeter',
+          requiredTool: meter,
           actionKind: 'measure',
         }
       }

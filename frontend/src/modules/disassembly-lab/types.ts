@@ -13,6 +13,26 @@ export type ToolId =
   | 'caliper'
   | 'thermometer'
   | 'oscilloscope'
+  | 'pipe_wrench'
+  | 'adjustable_wrench'
+  | 'voltage_tester'
+  | 'clamp_meter'
+  | 'pressure_gauge'
+  | 'flow_meter'
+  | 'spirit_level'
+  | 'endoscope'
+
+/** 可代替 requiredTool 使用的工具（例如水管鉗、活動扳手可完成原本以尖嘴鉗拆裝的管件）。 */
+export const TOOL_ALTERNATIVES: Partial<Record<ToolId, ToolId[]>> = {
+  pliers: ['pipe_wrench', 'adjustable_wrench'],
+}
+
+export function toolSatisfies(required: ToolId, active: ToolId): boolean {
+  return required === active || (TOOL_ALTERNATIVES[required]?.includes(active) ?? false)
+}
+
+/** 點選零件時會記錄為「量測」的儀器 */
+export const MEASURING_TOOLS: ToolId[] = ['multimeter', 'thermometer', 'clamp_meter', 'voltage_tester', 'pressure_gauge', 'flow_meter']
 
 export interface ToolDefinition {
   id: ToolId
@@ -100,10 +120,38 @@ export interface DeepDiveNode {
   formula?: string
 }
 
+export interface TechnicalSourceRecord {
+  sourceUrl: string
+  sourceTitle: string
+  manufacturer: string
+  modelNumber: string
+  productRevision: string
+  documentType: string
+  pageNumber: string
+  accessDate: string
+  supportedComponents: string[]
+  verificationStatus: 'verified_official' | 'verified_teardown' | 'partial_public'
+  licenseInformation: string
+}
+
+export interface SubAssemblyDefinition {
+  id: string
+  titleZh: string
+  titleEn: string
+  description: string
+  cameraPosition: [number, number, number]
+  cameraTarget?: [number, number, number]
+  parts: PartDefinition[]
+}
+
 export interface PartDefinition {
   id: string
   nameZh: string
   nameEn: string
+  commonAliasesZh?: string[]
+  oemPartNumber?: string
+  appearance?: string
+  locationInDevice?: string
   kind: PartKind
   shape: MeshShape
   color: string
@@ -121,19 +169,33 @@ export interface PartDefinition {
   blockedBy: string[]
   installRequires?: string[]
   material: string
+  materialReason?: string
+  manufacturingMethod?: string
+  internalStructure?: string
   functionZh: string
   physicsPrinciple: string
   ioSpec?: string
   electricalParams?: string
+  mechanicalSpecs?: string
+  dimensionsWeight?: string
+  energyConversion?: string
+  relatedPartIds?: string[]
+  relationshipNotes?: string
+  normalOperatingState?: string
   relatedFormula?: string
   commonFaults: string[]
+  faultSymptoms?: string[]
   virtualTestMethod?: string
+  repairNotes?: string
+  safetyNotes?: string
   sourceRef?: string
   videoTimeSec?: number
   magnifierDetail?: string
-  meterReadingNormal?: { mode: 'DCV' | 'OHM' | 'CONT'; value: string; note: string }
-  meterReadingFaulty?: { mode: 'DCV' | 'OHM' | 'CONT'; value: string; note: string }
+  meterReadingNormal?: { mode: 'DCV' | 'ACV' | 'OHM' | 'CONT'; value: string; note: string }
+  meterReadingFaulty?: { mode: 'DCV' | 'ACV' | 'OHM' | 'CONT'; value: string; note: string }
+  measureTool?: ToolId
   deepDive?: DeepDiveNode[]
+  subAssembly?: SubAssemblyDefinition
 }
 
 export type SuccessCondition =
@@ -166,10 +228,27 @@ export interface MissionDefinition {
   source_references?: string[]
 }
 
+export interface DeviceOverallSpecs {
+  powerRating?: string
+  dimensions?: string
+  weight?: string
+  operatingParams?: string
+  keyArchitecture?: string
+}
+
 export interface DeviceDefinition {
   id: string
   nameZh: string
   nameEn: string
+  manufacturer?: string
+  modelNumber?: string
+  productRevision?: string
+  releaseYear?: string
+  verificationStatus?: 'verified_real_model' | 'partial_real_model' | 'generic_pending'
+  /** 教學提示建議的量測儀器（未設定時為數位三用電表） */
+  defaultMeasureTool?: ToolId
+  overallSpecs?: DeviceOverallSpecs
+  sources?: TechnicalSourceRecord[]
   category: string
   description: string
   cameraPosition: [number, number, number]
@@ -218,7 +297,15 @@ export const TOOLS: ToolDefinition[] = [
   { id: 'flathead_screwdriver', nameZh: '一字螺絲起子', nameEn: 'Flathead', implemented: true, description: '鬆開一字槽緊固件與接線端子螺絲。', suitableFor: '接線柱與一字槽螺絲' },
   { id: 'hex_key', nameZh: '六角扳手', nameEn: 'Hex Key', implemented: false, description: '（預留工具：工業機械與馬達法蘭六角螺栓用，於後續機械設備啟用）', suitableFor: '六角內孔螺栓（規劃中）' },
   { id: 'torx_driver', nameZh: 'Torx 星形起子', nameEn: 'Torx Driver', implemented: false, description: '（預留工具：硬碟內部碟盤與筆電星形螺絲用，規劃中）', suitableFor: 'Torx 星形螺絲（規劃中）' },
-  { id: 'caliper', nameZh: '游標卡尺', nameEn: 'Vernier Caliper', implemented: false, description: '（預留工具：量測軸徑、孔距與散熱片厚度，規劃中）', suitableFor: '機械尺寸量測（規劃中）' },
+  { id: 'caliper', nameZh: '游標卡尺', nameEn: 'Vernier Caliper', implemented: true, description: '點選零件讀取外徑、管徑、孔距等尺寸規格。', suitableFor: '管徑、螺紋、零件尺寸量測' },
   { id: 'thermometer', nameZh: '紅外線溫度計', nameEn: 'IR Thermometer', implemented: true, description: '檢測 CPU 散熱器、VRM、馬達外殼與壓縮機工作溫度。', suitableFor: '散熱器、CPU、馬達與電源發熱檢查' },
   { id: 'oscilloscope', nameZh: '訊號示波器', nameEn: 'Oscilloscope', implemented: false, description: '（請至左側「虛擬儀器」頁面操作完整波形示波器）', suitableFor: '請於虛擬儀器實驗室使用' },
+  { id: 'pipe_wrench', nameZh: '水管鉗', nameEn: 'Pipe Wrench', implemented: true, description: '夾緊圓管與管件螺牙，拆裝凡而、軟管、壓力桶與泵浦接頭（可代替尖嘴鉗操作管件）。', suitableFor: '給水管件、凡而、泵浦接頭' },
+  { id: 'adjustable_wrench', nameZh: '活動扳手', nameEn: 'Adjustable Wrench', implemented: true, description: '調整開口夾持六角螺帽，拆裝軟管螺帽與固定螺帽（可代替尖嘴鉗操作管件）。', suitableFor: '六角螺帽、軟管接頭' },
+  { id: 'voltage_tester', nameZh: '非接觸驗電筆', nameEn: 'Non-Contact Voltage Tester', implemented: true, description: '靠近電線或端子判斷是否帶電（只能判斷火線是否有電，不能確認中性線斷路）。', suitableFor: '插座、開關、配電箱帶電確認' },
+  { id: 'clamp_meter', nameZh: '鉤錶（交流鉤式電流表）', nameEn: 'AC Clamp Meter', implemented: true, description: '鉤住單一導線量測負載電流，不需斷線；同時鉤住 L 與 N 可檢測漏電差值。', suitableFor: '分路電流、馬達電流、漏電檢測' },
+  { id: 'pressure_gauge', nameZh: '水壓表', nameEn: 'Water Pressure Gauge', implemented: true, description: '接在龍頭或測試口讀取給水壓力（kgf/cm²），也用於管路保壓測漏。', suitableFor: '給水壓力、加壓馬達、保壓測試' },
+  { id: 'flow_meter', nameZh: '流量計', nameEn: 'Flow Meter', implemented: true, description: '量測出水流量（L/min），判斷起泡器堵塞或管路阻塞。', suitableFor: '龍頭、蓮蓬頭、泵浦流量' },
+  { id: 'spirit_level', nameZh: '水平尺', nameEn: 'Spirit Level', implemented: true, description: '檢查排水管坡度與設備是否水平（排水管 Ø50 至少 1/50）。', suitableFor: '排水坡度、馬桶與面盆水平' },
+  { id: 'endoscope', nameZh: '管路內視鏡', nameEn: 'Pipe Inspection Camera', implemented: true, description: '伸入管內觀察堵塞、結垢與破損位置。', suitableFor: '排水管、存水彎、立管內部' },
 ]
