@@ -13,8 +13,8 @@ import {
   performRemoveOrUnlock,
 } from './engine'
 
-function hasCycle(parts: { id: string; blockedBy: string[] }[]): boolean {
-  const map = new Map(parts.map((p) => [p.id, p.blockedBy]))
+function hasCycle<T extends { id: string }>(parts: T[], edges: (p: T) => string[]): boolean {
+  const map = new Map(parts.map((p) => [p.id, edges(p)]))
   const vis = new Map<string, number>()
   const dfs = (id: string): boolean => {
     vis.set(id, 1)
@@ -38,7 +38,8 @@ describe('Disassembly Engine & All 18 Built-In 3D Appliances & 3C Devices', () =
     expect(DESKTOP_PC_DEVICE.missions.length).toBe(15)
 
     for (const dev of ALL_BUILTIN_DEVICES) {
-      expect(hasCycle(dev.parts)).toBe(false)
+      expect(hasCycle(dev.parts, (p) => p.blockedBy), `${dev.id} blockedBy cycle`).toBe(false)
+      expect(hasCycle(dev.parts, (p) => p.installRequires ?? []), `${dev.id} installRequires cycle`).toBe(false)
       const ids = new Set(dev.parts.map((p) => p.id))
       expect(ids.size).toBe(dev.parts.length)
       for (const p of dev.parts) {
@@ -47,7 +48,8 @@ describe('Disassembly Engine & All 18 Built-In 3D Appliances & 3C Devices', () =
         if (p.subAssembly) {
           const sub = p.subAssembly
           expect(sub.parts.length, `${dev.id}:${p.id} subAssembly empty`).toBeGreaterThan(0)
-          expect(hasCycle(sub.parts), `${dev.id}:${sub.id} cycle`).toBe(false)
+          expect(hasCycle(sub.parts, (p) => p.blockedBy), `${dev.id}:${sub.id} blockedBy cycle`).toBe(false)
+          expect(hasCycle(sub.parts, (p) => p.installRequires ?? []), `${dev.id}:${sub.id} installRequires cycle`).toBe(false)
           const subIds = new Set(sub.parts.map((sp) => sp.id))
           expect(subIds.size, `${dev.id}:${sub.id} duplicate id`).toBe(sub.parts.length)
           for (const sp of sub.parts) {
