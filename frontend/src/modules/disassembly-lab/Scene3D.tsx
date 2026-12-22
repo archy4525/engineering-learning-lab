@@ -157,7 +157,7 @@ function PartMesh({
         onDoubleClick={(e) => { e.stopPropagation(); onDoubleClick(part.id) }}
       >
         <CableMesh points={pts} color={part.color} emissive={emissive} opacity={opacity} />
-        {selected && <Html position={pts[Math.floor(pts.length / 2)]} center><div className="pointer-events-none select-none max-w-[180px] truncate rounded bg-slate-950/85 px-2 py-0.5 text-[10px] leading-tight text-sky-300 border border-sky-500/40">{part.nameZh}</div></Html>}
+        {selected && <Html position={pts[Math.floor(pts.length / 2)]} center><div className="pointer-events-none select-none max-w-[200px] truncate rounded bg-slate-950/85 px-2 py-0.5 text-[11px] leading-tight text-sky-300 border border-sky-500/40">{part.nameZh}</div></Html>}
       </group>
     )
   }
@@ -628,7 +628,7 @@ function PartMesh({
 
       {selected && (
         <Html position={[0, sy / 2 + 0.18, 0]} center>
-          <div className="pointer-events-none select-none max-w-[200px] truncate rounded border border-sky-400/50 bg-slate-950/85 px-2 py-0.5 text-[10px] leading-tight font-medium text-sky-200 shadow">
+          <div className="pointer-events-none select-none max-w-[220px] truncate rounded border border-sky-400/50 bg-slate-950/85 px-2 py-0.5 text-[11px] leading-tight font-medium text-sky-200 shadow">
             {part.nameZh} {faulty ? '⚠故障' : ''} {part.isLatch ? (unlocked ? '(已解開)' : '(已鎖定)') : ''}
           </div>
         </Html>
