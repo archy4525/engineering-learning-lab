@@ -8,7 +8,12 @@ describe('Townhouse 4F simulation & 30 residential missions (Batch 7)', () => {
   it('recommends only real measuring instruments in teaching hints', () => {
     for (const d of ALL_BUILTIN_DEVICES) {
       if (d.defaultMeasureTool) expect(MEASURING_TOOLS, d.id).toContain(d.defaultMeasureTool)
-      for (const p of d.parts) if (p.measureTool) expect(MEASURING_TOOLS, p.id).toContain(p.measureTool)
+      for (const p of d.parts) {
+        if (p.measureTool) expect(MEASURING_TOOLS, p.id).toContain(p.measureTool)
+        if (p.meterReadingNormal?.mode === 'AIRFLOW' || p.meterReadingFaulty?.mode === 'AIRFLOW') {
+          expect(p.measureTool, `${p.id} airflow reading must use anemometer`).toBe('anemometer')
+        }
+      }
     }
   })
 

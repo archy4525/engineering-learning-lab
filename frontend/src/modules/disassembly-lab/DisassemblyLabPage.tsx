@@ -253,13 +253,18 @@ export default function DisassemblyLabPage() {
     if (MEASURING_TOOLS.includes(activeTool)) {
       const st = activeViewState.parts[partId]
       const rd = st?.faulty ? p.meterReadingFaulty : p.meterReadingNormal
-      if (rd) {
-        setFeedback({ kind: st?.faulty ? 'err' : 'ok', text: `【${toolLabel}量測】${p.nameZh}（${rd.mode}）：${rd.value} — ${rd.note}` })
+      if (rd?.mode === 'AIRFLOW' && activeTool !== 'anemometer') {
+        setFeedback({ kind: 'info', text: `【${toolLabel}不適用】${p.nameZh} 是濾材零件，量不到風速——請切換「風速計」量測出風口風速，或用放大鏡目視檢查積塵。` })
+      } else if (rd) {
+        const modeLabel = rd.mode === 'AIRFLOW' ? '風速' : rd.mode
+        setFeedback({ kind: st?.faulty ? 'err' : 'ok', text: `【${toolLabel}量測】${p.nameZh}（${modeLabel}）：${rd.value} — ${rd.note}` })
       } else {
         setFeedback({ kind: 'info', text: `【${toolLabel}檢測】${p.nameZh} 讀數在正常範圍內。` })
       }
     } else if (activeTool === 'magnifier') {
-      setFeedback({ kind: 'info', text: `【放大鏡細節】${p.nameZh}：${p.magnifierDetail ?? p.material}` })
+      const st = activeViewState.parts[partId]
+      const view = st?.faulty ? `發現異常：${p.commonFaults[0] ?? '表面有破損或積垢'}` : (p.magnifierDetail ?? p.material)
+      setFeedback({ kind: st?.faulty ? 'err' : 'info', text: `【放大鏡細節】${p.nameZh}：${view}` })
     } else if (activeTool === 'endoscope') {
       const st = activeViewState.parts[partId]
       const view = st?.faulty ? `發現異常：${p.commonFaults[0] ?? '內部有沉積'}` : `內部狀態良好。${p.internalStructure ?? ''}`

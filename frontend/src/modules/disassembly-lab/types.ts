@@ -21,6 +21,7 @@ export type ToolId =
   | 'flow_meter'
   | 'spirit_level'
   | 'endoscope'
+  | 'anemometer'
 
 /** 可代替 requiredTool 使用的工具（例如水管鉗、活動扳手可完成原本以尖嘴鉗拆裝的管件）。 */
 export const TOOL_ALTERNATIVES: Partial<Record<ToolId, ToolId[]>> = {
@@ -32,7 +33,7 @@ export function toolSatisfies(required: ToolId, active: ToolId): boolean {
 }
 
 /** 點選零件時會記錄為「量測」的儀器 */
-export const MEASURING_TOOLS: ToolId[] = ['multimeter', 'thermometer', 'clamp_meter', 'voltage_tester', 'pressure_gauge', 'flow_meter']
+export const MEASURING_TOOLS: ToolId[] = ['multimeter', 'thermometer', 'clamp_meter', 'voltage_tester', 'pressure_gauge', 'flow_meter', 'anemometer']
 
 export interface ToolDefinition {
   id: ToolId
@@ -191,8 +192,8 @@ export interface PartDefinition {
   sourceRef?: string
   videoTimeSec?: number
   magnifierDetail?: string
-  meterReadingNormal?: { mode: 'DCV' | 'ACV' | 'OHM' | 'CONT'; value: string; note: string }
-  meterReadingFaulty?: { mode: 'DCV' | 'ACV' | 'OHM' | 'CONT'; value: string; note: string }
+  meterReadingNormal?: { mode: 'DCV' | 'ACV' | 'OHM' | 'CONT' | 'AIRFLOW'; value: string; note: string }
+  meterReadingFaulty?: { mode: 'DCV' | 'ACV' | 'OHM' | 'CONT' | 'AIRFLOW'; value: string; note: string }
   measureTool?: ToolId
   deepDive?: DeepDiveNode[]
   subAssembly?: SubAssemblyDefinition
@@ -308,4 +309,5 @@ export const TOOLS: ToolDefinition[] = [
   { id: 'flow_meter', nameZh: '流量計', nameEn: 'Flow Meter', implemented: true, description: '量測出水流量（L/min），判斷起泡器堵塞或管路阻塞。', suitableFor: '龍頭、蓮蓬頭、泵浦流量' },
   { id: 'spirit_level', nameZh: '水平尺', nameEn: 'Spirit Level', implemented: true, description: '檢查排水管坡度與設備是否水平（排水管 Ø50 至少 1/50）。', suitableFor: '排水坡度、馬桶與面盆水平' },
   { id: 'endoscope', nameZh: '管路內視鏡', nameEn: 'Pipe Inspection Camera', implemented: true, description: '伸入管內觀察堵塞、結垢與破損位置。', suitableFor: '排水管、存水彎、立管內部' },
+  { id: 'anemometer', nameZh: '風速計', nameEn: 'Anemometer', implemented: true, description: '量測出風口風速（m/s），判斷濾網阻塞或風扇異常。', suitableFor: '冷氣出風口、濾網阻塞、風扇風量' },
 ]

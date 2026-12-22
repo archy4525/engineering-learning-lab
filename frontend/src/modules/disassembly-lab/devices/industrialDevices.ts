@@ -47,8 +47,10 @@ export const AIR_CONDITIONER_DEVICE: DeviceDefinition = {
       material: '抗菌尼龍細網＋光觸媒濾條槽', functionZh: '阻擋灰塵附著於潮濕的蒸發器鰭片上，維持 SEER2 22.8 高換熱效率。',
       physicsPrinciple: '降低空氣側污垢熱阻', relatedPartIds: ['ac_evaporator'],
       commonFaults: ['整季沒洗導致出風量減半、蒸發器結冰滴水且電費暴增！'],
-      meterReadingNormal: { mode: 'OHM', value: '出風風速 4.2 m/s (正常)', note: '濾網潔淨，換熱效率佳。' },
-      meterReadingFaulty: { mode: 'OHM', value: '出風風速 0.9 m/s (濾網積垢阻塞！)', note: '濾網厚灰阻塞，造成出風微弱與結霜！' },
+      meterReadingNormal: { mode: 'AIRFLOW', value: '出風風速 4.2 m/s (正常)', note: '濾網潔淨，換熱效率佳。' },
+      meterReadingFaulty: { mode: 'AIRFLOW', value: '出風風速 0.9 m/s (濾網積垢阻塞！)', note: '濾網厚灰阻塞，造成出風微弱與結霜！' },
+      measureTool: 'anemometer',
+      magnifierDetail: '尼龍細網網目積塵與毛髮附著情形（目視判斷是否需拆洗）。',
     },
     {
       id: 'ac_louver', nameZh: '智慧導風葉片與 12V 步進擺葉馬達', nameEn: '3D Swing Louver & 12V Stepper Motor', kind: 'actuator', shape: 'box',
@@ -146,7 +148,7 @@ export const AIR_CONDITIONER_DEVICE: DeviceDefinition = {
       instructions: '冷氣吹不涼又耗電！掀開前面板，檢測並清潔／更換積滿灰塵的尼龍防塵濾網。',
       initial_faulty: ['ac_filter'],
       success_conditions: [{ type: 'part_measured', part_id: 'ac_filter' }, { type: 'part_replaced', part_id: 'ac_filter' }],
-      hints: ['用徒手掀開前面板，用三用電表（風速檢測）檢視濾網後拆下並更換清潔濾網。'],
+      hints: ['用徒手掀開前面板，用「風速計」量測出風口風速（正常約 4.2 m/s），風速明顯偏低即為濾網阻塞，再拆下濾網清洗更換。'],
     },
     {
       mission_id: 'AC-02', number: 2, title: '深度清洗貫流風輪與蒸發器拆檢',
